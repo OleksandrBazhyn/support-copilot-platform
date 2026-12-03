@@ -6,5 +6,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // e2e tests must never touch the real database from .env
+    env: { DB_PATH: ':memory:', NODE_ENV: 'test' },
   },
 });
