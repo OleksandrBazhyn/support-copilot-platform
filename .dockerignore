@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# secrets and real data must never get into an image
+.env
+.env.*
+data
+*.sqlite*

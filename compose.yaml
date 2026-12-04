@@ -1,0 +1,23 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    # these override .env inside the container
+    environment:
+      # listen on all container interfaces, otherwise the published port is dead
+      HOST: 0.0.0.0
+      PORT: 3000
+      DB_PATH: /app/data/app.sqlite
+      # TODO: switch to production once migrations exist; until then
+      # synchronize is the only thing that creates the tables
+      NODE_ENV: development
+    ports:
+      # reachable from this machine only, not from the LAN
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - sqlite-data:/app/data
+
+volumes:
+  sqlite-data:

@@ -8,5 +8,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
+    // tests must never touch the real database from .env
+    env: { DB_PATH: ':memory:', NODE_ENV: 'test' },
   },
 });
