@@ -9,6 +9,8 @@ import { RequestsModule } from './requests/requests.module.js';
 import { entities } from './database/entities.js';
 import { migrations } from './database/migrations.js';
 import { WebhookModule } from './webhook/webhook.module.js';
+import { ScheduleModule } from '@nestjs/schedule';
+import { ProcessingModule } from './processing/processing.module.js';
 
 @Module({
   imports: [
@@ -27,6 +29,8 @@ import { WebhookModule } from './webhook/webhook.module.js';
     CallsModule,
     RequestsModule,
     WebhookModule,
+    ScheduleModule.forRoot(),
+    ProcessingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

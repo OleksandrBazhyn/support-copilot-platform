@@ -15,6 +15,7 @@ const callEnd = {
     id: 1000000001,
     from: '380000000001',
     to: ['4550'],
+    direction: 'IN',
     date: '2026-01-15 10:00:00',
     secondsTalk: 5,
   },
@@ -59,6 +60,8 @@ describe('Webhook (e2e)', () => {
       {
         unitalkCallId: '1000000001',
         phone: '380000000001',
+        direction: 'IN',
+        operator: '4550',
         startedAt: new Date('2026-01-15T08:00:00Z'),
         durationSec: 5,
         procStatus: ProcStatus.PENDING,
@@ -94,6 +97,11 @@ describe('Webhook (e2e)', () => {
     ['an empty number', { from: '' }],
     ['a bad date', { date: 'x' }],
     ['a missing duration', { secondsTalk: undefined }],
+    ['an unknown direction', { direction: 'SIDEWAYS' }],
+    [
+      'no callee on an outgoing call',
+      { direction: 'OUT', from: '4550', to: [] },
+    ],
   ])('keeps a call with %s as failed', async (_case, override) => {
     await send({ ...callEnd, call: { ...callEnd.call, ...override } }).expect(
       200,
@@ -104,14 +112,67 @@ describe('Webhook (e2e)', () => {
     ]);
   });
 
-  it('skips an outgoing call until its format is verified', async () => {
+  it('files an outgoing call under the client, not our extension', async () => {
     await send({
       ...callEnd,
-      call: { ...callEnd.call, direction: 'OUT' },
+      call: {
+        ...callEnd.call,
+        direction: 'OUT',
+        from: '4550',
+        to: ['380000000002'],
+      },
     }).expect(200);
 
     await expect(calls.find()).resolves.toMatchObject([
-      { procStatus: ProcStatus.SKIPPED },
+      {
+        phone: '380000000002',
+        direction: 'OUT',
+        operator: '4550',
+        procStatus: ProcStatus.PENDING,
+      },
+    ]);
+  });
+
+  it.each([
+    ['incoming', { direction: 'IN', to: ['1205'] }],
+    ['outgoing', { direction: 'OUT', from: '1205', to: ['380000000002'] }],
+  ])("does not store another operator's %s call", async (_case, override) => {
+    await send({ ...callEnd, call: { ...callEnd.call, ...override } }).expect(
+      200,
+    );
+
+    await expect(calls.count()).resolves.toBe(0);
+  });
+
+  it.each([
+    ['an empty `to`', { to: [] }],
+    ['an unexpected `to` shape', { to: [{ number: '4550' }] }],
+  ])('keeps an incoming call with %s as failed', async (_case, override) => {
+    await send({ ...callEnd, call: { ...callEnd.call, ...override } }).expect(
+      200,
+    );
+
+    await expect(calls.find()).resolves.toMatchObject([
+      { procStatus: ProcStatus.FAILED },
+    ]);
+  });
+
+  it('takes our extension as the operator, not the first one', async () => {
+    await send({
+      ...callEnd,
+      call: { ...callEnd.call, to: ['1205', '4550'] },
+    }).expect(200);
+
+    await expect(calls.find()).resolves.toMatchObject([{ operator: '4550' }]);
+  });
+
+  it('skips a call between colleagues', async () => {
+    await send({ ...callEnd, call: { ...callEnd.call, from: '1205' } }).expect(
+      200,
+    );
+
+    await expect(calls.find()).resolves.toMatchObject([
+      { procStatus: ProcStatus.SKIPPED, error: 'internal call' },
     ]);
   });
 

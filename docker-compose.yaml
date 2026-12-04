@@ -17,6 +17,22 @@ services:
     volumes:
       - sqlite-data:/app/data
 
+  # speech to text for the app only: no published ports
+  whisper:
+    build: ./whisper
+    restart: unless-stopped
+    init: true
+    environment:
+      WHISPER_MODEL: large-v3-turbo
+      WHISPER_THREADS: 2
+      # the model is unloaded after this many idle seconds to free memory
+      WHISPER_IDLE_SECONDS: 300
+    # keeps the laptop responsive while a call is being transcribed
+    cpus: 2
+    mem_limit: 3g
+    volumes:
+      - whisper-models:/models
+
   # public entry point; Cloudflare forwards only /webhook/* to app:3000
   cloudflared:
     image: docker.io/cloudflare/cloudflared:latest
@@ -29,3 +45,4 @@ services:
 
 volumes:
   sqlite-data:
+  whisper-models:

@@ -24,6 +24,11 @@ export enum MatchConfidence {
   LOW = 'low',
 }
 
+export enum CallDirection {
+  IN = 'IN',
+  OUT = 'OUT',
+}
+
 @Entity('calls')
 // the worker polls for the next pending call
 @Index(['procStatus', 'nextAttemptAt'])
@@ -38,8 +43,17 @@ export class Call {
   @Column({ name: 'started_at', type: 'datetime' })
   startedAt: Date;
 
+  // the client's number, whoever called whom
   @Column({ type: 'text' })
   phone: string;
+
+  // null when the payload could not be read
+  @Column({ type: 'simple-enum', enum: CallDirection, nullable: true })
+  direction: CallDirection | null;
+
+  // our side of the call: the internal extension
+  @Column({ type: 'text', nullable: true })
+  operator: string | null;
 
   @Column({ name: 'transferred_to', type: 'text', nullable: true })
   transferredTo: string | null;

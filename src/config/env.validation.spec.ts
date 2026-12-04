@@ -1,7 +1,11 @@
 import { envSchema, validateEnv } from './env.validation.js';
 
 const token = 'x'.repeat(32);
-const required = { DB_PATH: './data/test.sqlite', WEBHOOK_TOKEN: token };
+const required = {
+  DB_PATH: './data/test.sqlite',
+  WEBHOOK_TOKEN: token,
+  OPERATOR_EXTENSIONS: '4550',
+};
 
 describe('validateEnv', () => {
   it('returns parsed values and drops unknown variables', () => {
@@ -9,6 +13,7 @@ describe('validateEnv', () => {
 
     expect(validateEnv({ ...env, PORT: '8080', OTHER: 'x' })).toEqual({
       ...env,
+      OPERATOR_EXTENSIONS: ['4550'],
       PORT: 8080,
       HOST: '127.0.0.1',
     });
@@ -34,10 +39,14 @@ describe('envSchema', () => {
     PORT: 3000,
     HOST: '127.0.0.1',
     WEBHOOK_TOKEN: token,
+    OPERATOR_EXTENSIONS: '4550, 4551',
   };
 
   it('accepts a valid environment', () => {
-    expect(envSchema.parse(valid)).toEqual(valid);
+    expect(envSchema.parse(valid)).toEqual({
+      ...valid,
+      OPERATOR_EXTENSIONS: ['4550', '4551'],
+    });
   });
 
   it.each([
@@ -58,6 +67,16 @@ describe('envSchema', () => {
       'WEBHOOK_TOKEN is not URL safe',
       { WEBHOOK_TOKEN: `${'x'.repeat(40)}/` },
       'WEBHOOK_TOKEN',
+    ],
+    [
+      'OPERATOR_EXTENSIONS is empty',
+      { OPERATOR_EXTENSIONS: '' },
+      'OPERATOR_EXTENSIONS',
+    ],
+    [
+      'OPERATOR_EXTENSIONS is missing',
+      { OPERATOR_EXTENSIONS: undefined },
+      'OPERATOR_EXTENSIONS',
     ],
   ])('rejects when %s', (_case, override, variable) => {
     const result = envSchema.safeParse({ ...valid, ...override });

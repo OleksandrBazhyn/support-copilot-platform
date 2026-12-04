@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CallDirection } from '../calls/call.entity.js';
 import { parseKyivDate } from './parse-kyiv-date.js';
 
 export const unitalkEventSchema = z.object({ event: z.string() });
@@ -8,10 +9,21 @@ const id = z.union([z.string().min(1), z.number().int()]).transform(String);
 // the minimum needed to store a call at all
 export const callIdSchema = z.object({ call: z.object({ id }) });
 
+// who took part; loose on purpose, it runs before the payload is validated
+export const participantsSchema = z.object({
+  call: z.object({
+    direction: z.unknown(),
+    from: z.unknown(),
+    to: z.unknown(),
+  }),
+});
+
 // only the fields we use; the whole body is kept in raw_payload
 export const callEndSchema = z.object({
   call: z.object({
-    direction: z.string().optional(),
+    // IN: from = client, to = [our extension]; OUT: the other way round
+    direction: z.enum(CallDirection),
+    to: z.array(z.string()),
     from: z.string().min(1),
     date: z.string().transform((value, context) => {
       const date = parseKyivDate(value);

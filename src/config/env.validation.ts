@@ -8,6 +8,17 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   // loopback only: the UI and /api must not be reachable from the LAN
   HOST: z.string().min(1).default('127.0.0.1'),
+  // only calls with one of these extensions are stored, e.g. "4550,4551"
+  OPERATOR_EXTENSIONS: z
+    .string()
+    .transform((value) => value.split(',').map((item) => item.trim()))
+    .pipe(
+      z.array(
+        z.string().regex(/^\d{3,6}$/, {
+          message: 'OPERATOR_EXTENSIONS must be extensions separated by commas',
+        }),
+      ),
+    ),
   WEBHOOK_TOKEN: z
     .string()
     .min(32, { message: 'WEBHOOK_TOKEN must be at least 32 characters' })

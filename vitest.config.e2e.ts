@@ -11,6 +11,7 @@ export default defineConfig({
       DB_PATH: ':memory:',
       NODE_ENV: 'test',
       WEBHOOK_TOKEN: 'x'.repeat(32),
+      OPERATOR_EXTENSIONS: '4550',
     },
   },
 });
