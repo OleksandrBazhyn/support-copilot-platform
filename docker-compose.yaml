@@ -17,5 +17,15 @@ services:
     volumes:
       - sqlite-data:/app/data
 
+  # public entry point; Cloudflare forwards only /webhook/* to app:3000
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on:
+      - app
+
 volumes:
   sqlite-data:
