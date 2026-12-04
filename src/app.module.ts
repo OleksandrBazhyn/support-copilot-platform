@@ -8,6 +8,7 @@ import { CallsModule } from './calls/calls.module.js';
 import { RequestsModule } from './requests/requests.module.js';
 import { entities } from './database/entities.js';
 import { migrations } from './database/migrations.js';
+import { WebhookModule } from './webhook/webhook.module.js';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { migrations } from './database/migrations.js';
     }),
     CallsModule,
     RequestsModule,
+    WebhookModule,
   ],
   controllers: [AppController],
   providers: [AppService],

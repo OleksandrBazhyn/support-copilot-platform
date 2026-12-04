@@ -1,8 +1,11 @@
 import { envSchema, validateEnv } from './env.validation.js';
 
+const token = 'x'.repeat(32);
+const required = { DB_PATH: './data/test.sqlite', WEBHOOK_TOKEN: token };
+
 describe('validateEnv', () => {
   it('returns parsed values and drops unknown variables', () => {
-    const env = { DB_PATH: './data/test.sqlite', NODE_ENV: 'test' };
+    const env = { ...required, NODE_ENV: 'test' };
 
     expect(validateEnv({ ...env, PORT: '8080', OTHER: 'x' })).toEqual({
       ...env,
@@ -12,17 +15,15 @@ describe('validateEnv', () => {
   });
 
   it('defaults PORT to 3000', () => {
-    expect(validateEnv({ DB_PATH: './data/test.sqlite' }).PORT).toBe(3000);
+    expect(validateEnv(required).PORT).toBe(3000);
   });
 
   it('defaults NODE_ENV to production', () => {
-    expect(validateEnv({ DB_PATH: './data/test.sqlite' }).NODE_ENV).toBe(
-      'production',
-    );
+    expect(validateEnv(required).NODE_ENV).toBe('production');
   });
 
   it('throws an error that names the invalid variable', () => {
-    expect(() => validateEnv({ DB_PATH: '' })).toThrow(/DB_PATH/);
+    expect(() => validateEnv({ ...required, DB_PATH: '' })).toThrow(/DB_PATH/);
   });
 });
 
@@ -32,6 +33,7 @@ describe('envSchema', () => {
     NODE_ENV: 'development',
     PORT: 3000,
     HOST: '127.0.0.1',
+    WEBHOOK_TOKEN: token,
   };
 
   it('accepts a valid environment', () => {
@@ -46,6 +48,17 @@ describe('envSchema', () => {
     ['PORT is empty', { PORT: '' }, 'PORT'],
     ['PORT is out of range', { PORT: '70000' }, 'PORT'],
     ['HOST is empty', { HOST: '' }, 'HOST'],
+    ['WEBHOOK_TOKEN is missing', { WEBHOOK_TOKEN: undefined }, 'WEBHOOK_TOKEN'],
+    [
+      'WEBHOOK_TOKEN is too short',
+      { WEBHOOK_TOKEN: 'x'.repeat(31) },
+      'WEBHOOK_TOKEN',
+    ],
+    [
+      'WEBHOOK_TOKEN is not URL safe',
+      { WEBHOOK_TOKEN: `${'x'.repeat(40)}/` },
+      'WEBHOOK_TOKEN',
+    ],
   ])('rejects when %s', (_case, override, variable) => {
     const result = envSchema.safeParse({ ...valid, ...override });
 
