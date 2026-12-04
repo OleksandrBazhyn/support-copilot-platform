@@ -10,9 +10,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       DB_PATH: /app/data/app.sqlite
-      # TODO: switch to production once migrations exist; until then
-      # synchronize is the only thing that creates the tables
-      NODE_ENV: development
+      NODE_ENV: production
     ports:
       # reachable from this machine only, not from the LAN
       - '127.0.0.1:3000:3000'

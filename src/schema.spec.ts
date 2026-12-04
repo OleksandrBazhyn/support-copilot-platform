@@ -6,6 +6,8 @@ import {
   RequestManualField,
 } from './requests/request-manual-field.entity.js';
 import { RequestStatus, SupportRequest } from './requests/requests.entity.js';
+import { entities } from './database/entities.js';
+import { migrations } from './database/migrations.js';
 
 describe('database schema', () => {
   let db: DataSource;
@@ -14,8 +16,10 @@ describe('database schema', () => {
     db = new DataSource({
       type: 'better-sqlite3',
       database: ':memory:',
-      entities: [Call, CallTranscript, SupportRequest, RequestManualField],
-      synchronize: true,
+      entities,
+      synchronize: false,
+      migrationsRun: true,
+      migrations,
     });
     await db.initialize();
   });
@@ -43,6 +47,13 @@ describe('database schema', () => {
       responsible: '4550',
       updatedAt: new Date('2026-01-15T08:00:00Z'),
     });
+
+  it('has a migration for every entity change', async () => {
+    // the SQL that synchronize would run to bring the schema up to the entities
+    const { upQueries } = await db.driver.createSchemaBuilder().log();
+
+    expect(upQueries.map(({ query }) => query)).toEqual([]);
+  });
 
   it('applies queue and status defaults', async () => {
     const { id: callId } = await insertCall();

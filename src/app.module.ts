@@ -6,6 +6,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { type Env, validateEnv } from './config/env.validation.js';
 import { CallsModule } from './calls/calls.module.js';
 import { RequestsModule } from './requests/requests.module.js';
+import { entities } from './database/entities.js';
+import { migrations } from './database/migrations.js';
 
 @Module({
   imports: [
@@ -15,8 +17,10 @@ import { RequestsModule } from './requests/requests.module.js';
       useFactory: (config: ConfigService<Env, true>) => ({
         type: 'better-sqlite3',
         database: config.get('DB_PATH', { infer: true }),
-        autoLoadEntities: true,
-        synchronize: config.get('NODE_ENV', { infer: true }) === 'development',
+        entities,
+        synchronize: false,
+        migrationsRun: true,
+        migrations,
       }),
     }),
     CallsModule,
