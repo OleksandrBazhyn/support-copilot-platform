@@ -4,6 +4,8 @@ import { AppService } from './app.service.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { type Env, validateEnv } from './config/env.validation.js';
+import { CallsModule } from './calls/calls.module.js';
+import { RequestsModule } from './requests/requests.module.js';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { type Env, validateEnv } from './config/env.validation.js';
         synchronize: config.get('NODE_ENV', { infer: true }) === 'development',
       }),
     }),
+    CallsModule,
+    RequestsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
