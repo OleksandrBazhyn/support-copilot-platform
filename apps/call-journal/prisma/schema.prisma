@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -10,4 +5,91 @@ generator client {
 
 datasource db {
   provider = "sqlite"
+}
+
+// черга: pending → transcribing → transcribed → summarizing → done (D-19)
+enum ProcStatus {
+  PENDING      @map("pending")
+  TRANSCRIBING @map("transcribing")
+  TRANSCRIBED  @map("transcribed")
+  SUMMARIZING  @map("summarizing")
+  DONE         @map("done")
+  SKIPPED      @map("skipped")
+  FAILED       @map("failed")
+}
+
+enum CallDirection {
+  IN
+  OUT
+}
+
+enum TicketStatus {
+  IN_PROGRESS   @map("in_progress")   // В роботі
+  TASK_ASSIGNED @map("task_assigned") // Поставлено задачу
+  DONE          @map("done")          // Завершено
+  UNPROCESSED   @map("unprocessed")   // Неопрацьовано
+}
+
+model Call {
+  id            Int    @id @default(autoincrement())
+  unitalkCallId String @unique @map("unitalk_call_id")
+  rawPayload    Json   @map("raw_payload")
+
+  // null, якщо payload не вдалося розібрати
+  direction     CallDirection?
+  phone         String?
+  operator      String?
+  transferredTo String?        @map("transferred_to")
+  startedAt     DateTime?      @map("started_at")
+  durationSec   Int?           @map("duration_sec")
+  receivedAt    DateTime       @default(now()) @map("received_at")
+
+  // стан черги
+  procStatus          ProcStatus @default(PENDING) @map("proc_status")
+  attempts            Int        @default(0)
+  error               String?
+  processingStartedAt DateTime?  @map("processing_started_at")
+  nextAttemptAt       DateTime?  @map("next_attempt_at")
+  processedAt         DateTime?  @map("processed_at")
+
+  // результат LLM; null = ще не визначено
+  // false = розмова без змісту: дзвінок і транскрипція лишаються, звернення не створюється (D-23)
+  hasContent  Boolean? @map("has_content")
+  isTechnical Boolean? @map("is_technical")
+  callSummary String?  @map("call_summary")
+
+  // багато дзвінків → одне звернення; null = ще не прив'язаний
+  ticketId Int?    @map("ticket_id")
+  ticket   Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  transcript CallTranscript?
+
+  @@index([procStatus, nextAttemptAt])
+  @@index([ticketId])
+  @@map("calls")
+}
+
+model CallTranscript {
+  callId    Int      @id @map("call_id")
+  call      Call     @relation(fields: [callId], references: [id], onDelete: Cascade)
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("call_transcripts")
+}
+
+model Ticket {
+  id        Int          @id @default(autoincrement())
+  contact   String
+  summary   String
+  status    TicketStatus @default(IN_PROGRESS)
+  openedAt  DateTime     @map("opened_at")
+  closedAt  DateTime?    @map("closed_at")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @default(now()) @map("updated_at")
+
+  calls Call[]
+
+  @@index([contact])
+  @@map("tickets")
 }
