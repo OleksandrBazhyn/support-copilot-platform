@@ -19,14 +19,23 @@ export type NewCall = Pick<
   | 'error'
 >;
 
+const STALE_AFTER_MS = 10 * 60 * 1000;
+const RETRY_STEP_MS = 5 * 60 * 1000;
+const MAX_ATTEMPTS = 3;
+const UNAVAILABLE_PAUSE_MS = 60 * 1000;
+
+// where a call goes back to when its step fails, is interrupted or postponed
+const STEP_START: Partial<Record<ProcStatus, ProcStatus>> = {
+  [ProcStatus.TRANSCRIBING]: ProcStatus.PENDING,
+  [ProcStatus.SUMMARIZING]: ProcStatus.TRANSCRIBED,
+};
+
 // the Prisma error code or the class name; neither holds personal data
 const errorCode = (error: unknown): string => {
   if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code;
   return error instanceof Error ? error.constructor.name : 'unknown';
 };
 
-// TEL-1.6: the transitions below are still to be moved to Prisma. The
-// signatures are what ProcessingService and WebhookService call.
 @Injectable()
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
@@ -53,7 +62,7 @@ export class CallsService {
   // takes the oldest due call, pending → transcribing; null when the queue
   // is empty (FR-5)
   async claimNext(operators: string[], now = new Date()): Promise<Call | null> {
-    // rows stored before the operator filter existed must never be processed
+    // only our operators' calls are processed (invariant 5)
     const pending = {
       procStatus: ProcStatus.PENDING,
       operator: { in: operators },
@@ -79,28 +88,106 @@ export class CallsService {
     return count === 1 ? { ...call, ...claim } : null;
   }
 
-  // TEL-1.6
-  releaseStale(_now = new Date()): Promise<number> {
-    throw new Error('TEL-1.6: not implemented');
+  // Calls left in `transcribing` or `summarizing` by a crash or a restart
+  // (FR-9). It counts as an attempt, so a recording that crashes the worker is
+  // not retried forever.
+  async releaseStale(now = new Date()): Promise<number> {
+    const stale = await this.prisma.call.findMany({
+      where: {
+        procStatus: { in: [ProcStatus.TRANSCRIBING, ProcStatus.SUMMARIZING] },
+        processingStartedAt: { lt: new Date(now.getTime() - STALE_AFTER_MS) },
+      },
+    });
+    for (const call of stale) await this.retryLater(call, 'interrupted', now);
+    return stale.length;
   }
 
-  // TEL-1.6
-  retryLater(_call: Call, _reason: string, _now = new Date()): Promise<void> {
-    throw new Error('TEL-1.6: not implemented');
+  // FR-8: a growing pause between attempts, `failed` after the third one
+  async retryLater(
+    call: Call,
+    reason: string,
+    now = new Date(),
+  ): Promise<void> {
+    const back = STEP_START[call.procStatus];
+    if (!back) return;
+
+    const attempts = call.attempts + 1;
+    const exhausted = attempts >= MAX_ATTEMPTS;
+    await this.transition(call, {
+      attempts,
+      error: reason,
+      procStatus: exhausted ? ProcStatus.FAILED : back,
+      processingStartedAt: null,
+      nextAttemptAt: exhausted
+        ? null
+        : new Date(now.getTime() + attempts * RETRY_STEP_MS),
+    });
   }
 
-  // TEL-1.6
-  complete(_call: Call, _text: string, _now = new Date()): Promise<void> {
-    throw new Error('TEL-1.6: not implemented');
+  // the transcript and the status change together or not at all (invariant 6)
+  async complete(call: Call, text: string): Promise<void> {
+    // inside the callback use `tx`, never `this.prisma`: that query would run
+    // outside the transaction and would not be rolled back
+    await this.prisma.$transaction(async (tx) => {
+      const moved = await this.transition(
+        call,
+        {
+          procStatus: ProcStatus.TRANSCRIBED,
+          attempts: 0,
+          error: null,
+          processingStartedAt: null,
+          nextAttemptAt: null,
+        },
+        tx,
+      );
+      // a late result of an attempt that was already released writes nothing
+      if (!moved) return;
+
+      await tx.callTranscript.upsert({
+        where: { callId: call.id },
+        create: { callId: call.id, text },
+        update: { text },
+      });
+    });
   }
 
-  // TEL-1.6
-  skip(_call: Call, _reason: string, _now = new Date()): Promise<void> {
-    throw new Error('TEL-1.6: not implemented');
+  async skip(call: Call, reason: string, now = new Date()): Promise<void> {
+    await this.transition(call, {
+      procStatus: ProcStatus.SKIPPED,
+      error: reason,
+      processedAt: now,
+      processingStartedAt: null,
+    });
   }
 
-  // TEL-1.6
-  postpone(_call: Call, _reason: string, _now = new Date()): Promise<void> {
-    throw new Error('TEL-1.6: not implemented');
+  // back to the start of its step without using up an attempt
+  async postpone(call: Call, reason: string, now = new Date()): Promise<void> {
+    const back = STEP_START[call.procStatus];
+    if (!back) return;
+
+    await this.transition(call, {
+      procStatus: back,
+      error: reason,
+      processingStartedAt: null,
+      nextAttemptAt: new Date(now.getTime() + UNAVAILABLE_PAUSE_MS),
+    });
+  }
+
+  // Conditional on the status and the claim time the caller was given: a call
+  // that was released and claimed again is not ours to change (D-19).
+  private async transition(
+    call: Call,
+    data: Prisma.CallUpdateManyMutationInput,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const { count } = await db.call.updateMany({
+      where: {
+        id: call.id,
+        procStatus: call.procStatus,
+        processingStartedAt: call.processingStartedAt,
+      },
+      data,
+    });
+    return count === 1;
   }
 }

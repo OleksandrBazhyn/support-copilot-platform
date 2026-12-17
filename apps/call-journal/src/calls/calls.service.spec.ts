@@ -125,8 +125,7 @@ describe('CallsService queue', () => {
     });
   });
 
-  // TEL-1.6 moves these to the D-19 transitions and removes the skips
-  describe.skip('transitions (TEL-1.6)', () => {
+  describe('transitions', () => {
     it('releases only calls transcribing for over 10 minutes (FR-9)', async () => {
       const transcribing = ProcStatus.TRANSCRIBING;
       await insert('stale', {
@@ -167,7 +166,7 @@ describe('CallsService queue', () => {
       });
     });
 
-    it('stores the transcript and marks the call transcribed, also on a rerun', async () => {
+    it('stores the transcript and marks the call transcribed', async () => {
       const call = await insert('one', {
         error: 'old',
         attempts: 2,
@@ -175,16 +174,46 @@ describe('CallsService queue', () => {
         processingStartedAt: minutes(-1),
       });
 
-      await service.complete(call, 'first', now);
-      await service.complete(call, 'second', now);
+      await service.complete(call, 'first');
 
       await expect(find('one')).resolves.toMatchObject({
         procStatus: ProcStatus.TRANSCRIBED,
         attempts: 0,
         error: null,
+        processingStartedAt: null,
       });
       await expect(db.prisma.callTranscript.findMany()).resolves.toMatchObject([
-        { callId: call.id, text: 'second' },
+        { callId: call.id, text: 'first' },
+      ]);
+    });
+
+    it('ignores a repeated complete of the same attempt', async () => {
+      const call = await insert('one', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await service.complete(call, 'first');
+      await service.complete(call, 'second');
+
+      await expect(db.prisma.callTranscript.findMany()).resolves.toMatchObject([
+        { callId: call.id, text: 'first' },
+      ]);
+    });
+
+    it('replaces an existing transcript on a new attempt', async () => {
+      const call = await insert('one', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+      await db.prisma.callTranscript.create({
+        data: { callId: call.id, text: 'old' },
+      });
+
+      await service.complete(call, 'new');
+
+      await expect(db.prisma.callTranscript.findMany()).resolves.toMatchObject([
+        { callId: call.id, text: 'new' },
       ]);
     });
 
@@ -200,6 +229,90 @@ describe('CallsService queue', () => {
         procStatus: ProcStatus.PENDING,
         attempts: 0,
         nextAttemptAt: minutes(1),
+      });
+    });
+
+    it('goes back to transcribed when the summary step fails', async () => {
+      const call = await insert('summary', {
+        procStatus: ProcStatus.SUMMARIZING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await service.retryLater(call, 'boom', now);
+
+      await expect(find('summary')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBED,
+        attempts: 1,
+        nextAttemptAt: minutes(5),
+      });
+    });
+
+    it('writes nothing when saving the transcript fails', async () => {
+      const call = await insert('one', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await expect(
+        service.complete(call, undefined as never),
+      ).rejects.toThrow();
+
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBING,
+      });
+      await expect(db.prisma.callTranscript.count()).resolves.toBe(0);
+    });
+
+    it('ignores a late result of an attempt that was released', async () => {
+      const call = await insert('late', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-11),
+      });
+      await service.releaseStale(now);
+
+      await service.complete(call, 'late text');
+      await service.skip(call, 'late skip', now);
+
+      await expect(find('late')).resolves.toMatchObject({
+        procStatus: ProcStatus.PENDING,
+        error: 'interrupted',
+      });
+      await expect(db.prisma.callTranscript.count()).resolves.toBe(0);
+    });
+
+    it('ignores a late result after the call was claimed again', async () => {
+      const call = await insert('again', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-11),
+      });
+      await service.releaseStale(now);
+      await service.claimNext(['4550'], minutes(6));
+
+      // same status as the first attempt, but not the same claim
+      await service.complete(call, 'late text');
+      await service.skip(call, 'late skip', minutes(7));
+
+      await expect(find('again')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(6),
+        error: 'interrupted',
+      });
+      await expect(db.prisma.callTranscript.count()).resolves.toBe(0);
+    });
+
+    it('skips a call that is being processed', async () => {
+      const call = await insert('quiet', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await service.skip(call, 'no conversation', now);
+
+      await expect(find('quiet')).resolves.toMatchObject({
+        procStatus: ProcStatus.SKIPPED,
+        error: 'no conversation',
+        processedAt: now,
+        processingStartedAt: null,
       });
     });
   });
