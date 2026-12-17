@@ -1,9 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Global, Injectable, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import {
+  createTestDatabase,
+  type TestDatabase,
+} from '../../test/support/test-database.js';
 import type { Env } from '../config/env.validation.js';
 import { PrismaModule } from './prisma.module.js';
 import { PrismaService } from './prisma.service.js';
@@ -15,15 +17,17 @@ const createService = (dbPath: string) =>
   >);
 
 describe('PrismaService', () => {
+  let db: TestDatabase;
   let dir: string;
 
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'call-journal-'));
+    db = await createTestDatabase();
+    dir = dirname(db.file);
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await rm(dir, { recursive: true, force: true });
+    await db.cleanup();
   });
 
   it('takes the database path from ConfigService', () => {
