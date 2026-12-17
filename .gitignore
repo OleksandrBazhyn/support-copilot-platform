@@ -40,10 +40,8 @@ coverage/
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
 
 # temp directory
 .temp
@@ -58,9 +56,25 @@ pids
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
-# AI docs
+# AI instructions and local agent settings
 CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
 
-# Data
+# Prisma generated client (migrations stay in git)
+generated/prisma/
+
+# Postman environments hold real values; collections with empty variables are fine
+*.postman_environment.json
+*.postman_globals.json
+
+# Data: databases, call recordings
 /apps/*/data
 *.sqlite*
+*.db
+*.db-*
+*.mp3
+*.wav
+*.ogg
+*.m4a
