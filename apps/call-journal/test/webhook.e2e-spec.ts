@@ -78,6 +78,37 @@ describe('Webhook (e2e)', () => {
     ]);
   });
 
+  it('stamps the time the call was received, apart from its own time', async () => {
+    const before = Date.now();
+    await send(callEnd).expect(200);
+    const after = Date.now();
+
+    const [call] = await db.prisma.call.findMany();
+
+    expect(call?.receivedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(call?.receivedAt.getTime()).toBeLessThanOrEqual(after);
+  });
+
+  it('keeps unreadable fields empty instead of placeholders (D-19)', async () => {
+    await send({ ...callEnd, call: { ...callEnd.call, date: 'x' } }).expect(
+      200,
+    );
+
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
+      {
+        unitalkCallId: '1000000001',
+        procStatus: ProcStatus.FAILED,
+        error: 'invalid payload: call.date',
+        direction: null,
+        startedAt: null,
+        phone: null,
+        operator: null,
+        durationSec: null,
+        rawPayload: { call: { date: 'x' } },
+      },
+    ]);
+  });
+
   it('answers 200 to a repeated webhook without a duplicate (FR-2)', async () => {
     await send(callEnd).expect(200);
     await send(callEnd).expect(200);
@@ -117,6 +148,20 @@ describe('Webhook (e2e)', () => {
 
     await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       { unitalkCallId: '1000000001', procStatus: ProcStatus.FAILED },
+    ]);
+  });
+
+  it('keeps a call that has only an id as failed (invariant 1)', async () => {
+    await send({ event: 'CALL_END', call: { id: 1000000001 } }).expect(200);
+
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
+      {
+        unitalkCallId: '1000000001',
+        procStatus: ProcStatus.FAILED,
+        direction: null,
+        phone: null,
+        startedAt: null,
+      },
     ]);
   });
 
