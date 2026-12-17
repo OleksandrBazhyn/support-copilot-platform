@@ -3,25 +3,11 @@ import {
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import {
-  In,
-  IsNull,
-  LessThan,
-  LessThanOrEqual,
-  QueryFailedError,
-  Repository,
-} from 'typeorm';
-import { CallTranscript } from './call-transcript.entity.js';
-import { Call, ProcStatus } from './call.entity.js';
-
-const STALE_AFTER_MS = 10 * 60 * 1000;
-const RETRY_STEP_MS = 5 * 60 * 1000;
-const MAX_ATTEMPTS = 3;
-const UNAVAILABLE_PAUSE_MS = 60 * 1000;
+import { type Call, Prisma, ProcStatus } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 export type NewCall = Pick<
-  Call,
+  Prisma.CallCreateInput,
   | 'unitalkCallId'
   | 'startedAt'
   | 'phone'
@@ -33,31 +19,29 @@ export type NewCall = Pick<
   | 'error'
 >;
 
-// the driver code or the class name; neither holds personal data
+// the Prisma error code or the class name; neither holds personal data
 const errorCode = (error: unknown): string => {
-  if (error instanceof QueryFailedError) {
-    return String((error.driverError as { code?: unknown }).code);
-  }
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code;
   return error instanceof Error ? error.constructor.name : 'unknown';
 };
 
+// TEL-1.6: the transitions below are still to be moved to Prisma. The
+// signatures are what ProcessingService and WebhookService call.
 @Injectable()
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
 
-  constructor(
-    @InjectRepository(Call) private readonly calls: Repository<Call>,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   // The unique index, not a prior SELECT, rejects duplicates (FR-2):
   // two simultaneous webhooks cannot both pass it.
   async createIfNew(call: NewCall): Promise<boolean> {
     try {
-      await this.calls.save(this.calls.create(call));
+      await this.prisma.call.create({ data: call });
       return true;
     } catch (error) {
       const code = errorCode(error);
-      if (code === 'SQLITE_CONSTRAINT_UNIQUE') return false;
+      if (code === 'P2002') return false;
 
       // never rethrow as is: the query parameters hold the phone and the
       // recording link, and Nest would print them
@@ -66,96 +50,57 @@ export class CallsService {
     }
   }
 
-  // takes the oldest due call; null when the queue is empty (FR-5)
+  // takes the oldest due call, pending → transcribing; null when the queue
+  // is empty (FR-5)
   async claimNext(operators: string[], now = new Date()): Promise<Call | null> {
     // rows stored before the operator filter existed must never be processed
     const pending = {
       procStatus: ProcStatus.PENDING,
-      operator: In(operators),
+      operator: { in: operators },
     };
-    const call = await this.calls.findOne({
-      where: [
-        { ...pending, nextAttemptAt: IsNull() },
-        { ...pending, nextAttemptAt: LessThanOrEqual(now) },
-      ],
-      order: { startedAt: 'ASC', id: 'ASC' },
+    const call = await this.prisma.call.findFirst({
+      where: {
+        ...pending,
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
     });
     if (!call) return null;
 
     const claim = {
-      procStatus: ProcStatus.PROCESSING,
+      procStatus: ProcStatus.TRANSCRIBING,
       processingStartedAt: now,
     };
     // conditional on `pending`: whoever claimed it between the two queries wins
-    const { affected } = await this.calls.update(
-      { id: call.id, ...pending },
-      claim,
-    );
-    return affected === 1 ? Object.assign(call, claim) : null;
+    const { count } = await this.prisma.call.updateMany({
+      where: { id: call.id, ...pending },
+      data: claim,
+    });
+    return count === 1 ? { ...call, ...claim } : null;
   }
 
-  // Calls left in `processing` by a crash or a restart (FR-9). It counts as an
-  // attempt, so a recording that crashes the worker is not retried forever.
-  async releaseStale(now = new Date()): Promise<number> {
-    const stale = await this.calls.findBy({
-      procStatus: ProcStatus.PROCESSING,
-      processingStartedAt: LessThan(new Date(now.getTime() - STALE_AFTER_MS)),
-    });
-    for (const call of stale) await this.retryLater(call, 'interrupted', now);
-    return stale.length;
+  // TEL-1.6
+  releaseStale(_now = new Date()): Promise<number> {
+    throw new Error('TEL-1.6: not implemented');
   }
 
-  // FR-8: a growing pause between attempts, `failed` after the third one
-  async retryLater(
-    call: Call,
-    reason: string,
-    now = new Date(),
-  ): Promise<void> {
-    const attempts = call.attempts + 1;
-    const exhausted = attempts >= MAX_ATTEMPTS;
-    await this.calls.update(call.id, {
-      attempts,
-      error: reason,
-      procStatus: exhausted ? ProcStatus.FAILED : ProcStatus.PENDING,
-      processingStartedAt: null,
-      nextAttemptAt: exhausted
-        ? null
-        : new Date(now.getTime() + attempts * RETRY_STEP_MS),
-    });
+  // TEL-1.6
+  retryLater(_call: Call, _reason: string, _now = new Date()): Promise<void> {
+    throw new Error('TEL-1.6: not implemented');
   }
 
-  // the transcript and the status change together or not at all
-  async complete(call: Call, text: string, now = new Date()): Promise<void> {
-    await this.calls.manager.transaction(async (manager) => {
-      await manager.upsert(CallTranscript, { callId: call.id, text }, [
-        'callId',
-      ]);
-      await manager.update(Call, call.id, {
-        procStatus: ProcStatus.DONE,
-        processedAt: now,
-        processingStartedAt: null,
-        nextAttemptAt: null,
-        error: null,
-      });
-    });
+  // TEL-1.6
+  complete(_call: Call, _text: string, _now = new Date()): Promise<void> {
+    throw new Error('TEL-1.6: not implemented');
   }
 
-  async skip(call: Call, reason: string, now = new Date()): Promise<void> {
-    await this.calls.update(call.id, {
-      procStatus: ProcStatus.SKIPPED,
-      error: reason,
-      processedAt: now,
-      processingStartedAt: null,
-    });
+  // TEL-1.6
+  skip(_call: Call, _reason: string, _now = new Date()): Promise<void> {
+    throw new Error('TEL-1.6: not implemented');
   }
 
-  // back to the queue without using up an attempt
-  async postpone(call: Call, reason: string, now = new Date()): Promise<void> {
-    await this.calls.update(call.id, {
-      procStatus: ProcStatus.PENDING,
-      error: reason,
-      processingStartedAt: null,
-      nextAttemptAt: new Date(now.getTime() + UNAVAILABLE_PAUSE_MS),
-    });
+  // TEL-1.6
+  postpone(_call: Call, _reason: string, _now = new Date()): Promise<void> {
+    throw new Error('TEL-1.6: not implemented');
   }
 }

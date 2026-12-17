@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CallDirection } from '../calls/call.entity.js';
+import { CallDirection } from '../generated/prisma/client.js';
 import { parseKyivDate } from './parse-kyiv-date.js';
 
 export const unitalkEventSchema = z.object({ event: z.string() });

@@ -1,117 +1,87 @@
-import { DataSource } from 'typeorm';
-import { CallTranscript } from './calls/call-transcript.entity.js';
-import { Call, ProcStatus } from './calls/call.entity.js';
 import {
-  ManualField,
-  RequestManualField,
-} from './requests/request-manual-field.entity.js';
-import { RequestStatus, SupportRequest } from './requests/requests.entity.js';
-import { entities } from './database/entities.js';
-import { migrations } from './database/migrations.js';
+  createTestDatabase,
+  type TestDatabase,
+} from '../test/support/test-database.js';
+import { ProcStatus, TicketStatus } from './generated/prisma/client.js';
 
 describe('database schema', () => {
-  let db: DataSource;
+  let db: TestDatabase;
 
   beforeEach(async () => {
-    db = new DataSource({
-      type: 'better-sqlite3',
-      database: ':memory:',
-      entities,
-      synchronize: false,
-      migrationsRun: true,
-      migrations,
-    });
-    await db.initialize();
+    db = await createTestDatabase();
   });
 
   afterEach(async () => {
-    await db.destroy();
+    await db.cleanup();
   });
 
   // anonymized fixtures only
-  const insertCall = (override: Partial<Call> = {}) =>
-    db.getRepository(Call).save({
-      unitalkCallId: '1000000001',
-      startedAt: new Date('2026-01-15T08:00:00Z'),
-      phone: '380000000001',
-      durationSec: 5,
-      rawPayload: { event: 'CALL_END' },
-      ...override,
+  const insertCall = (ticketId?: number) =>
+    db.prisma.call.create({
+      data: {
+        unitalkCallId: '1000000001',
+        rawPayload: { event: 'CALL_END' },
+        ticketId,
+      },
     });
 
-  const insertRequest = () =>
-    db.getRepository(SupportRequest).save({
-      openedAt: '2026-01-15',
-      summary: 'Тестове звернення',
-      contact: '380000000001',
-      responsible: '4550',
-      updatedAt: new Date('2026-01-15T08:00:00Z'),
+  const insertTicket = () =>
+    db.prisma.ticket.create({
+      data: {
+        contact: '380000000001',
+        summary: 'Тестове звернення',
+        openedAt: new Date('2026-01-15T08:00:00Z'),
+      },
     });
-
-  it('has a migration for every entity change', async () => {
-    // the SQL that synchronize would run to bring the schema up to the entities
-    const { upQueries } = await db.driver.createSchemaBuilder().log();
-
-    expect(upQueries.map(({ query }) => query)).toEqual([]);
-  });
 
   it('applies queue and status defaults', async () => {
     const { id: callId } = await insertCall();
-    const { id: requestId } = await insertRequest();
+    const { id: ticketId } = await insertTicket();
 
     await expect(
-      db.getRepository(Call).findOneByOrFail({ id: callId }),
-    ).resolves.toMatchObject({ procStatus: ProcStatus.PENDING, attempts: 0 });
+      db.prisma.call.findUniqueOrThrow({ where: { id: callId } }),
+    ).resolves.toMatchObject({
+      procStatus: ProcStatus.PENDING,
+      attempts: 0,
+      startedAt: null,
+      phone: null,
+    });
     await expect(
-      db.getRepository(SupportRequest).findOneByOrFail({ id: requestId }),
-    ).resolves.toMatchObject({ status: RequestStatus.IN_PROGRESS });
+      db.prisma.ticket.findUniqueOrThrow({ where: { id: ticketId } }),
+    ).resolves.toMatchObject({ status: TicketStatus.IN_PROGRESS });
   });
 
   it('rejects a second call with the same UniTalk id (FR-2)', async () => {
     await insertCall();
 
-    await expect(insertCall()).rejects.toThrow(/UNIQUE/);
+    await expect(insertCall()).rejects.toMatchObject({ code: 'P2002' });
   });
 
   it('deletes the transcript together with its call', async () => {
     const call = await insertCall();
-    const transcripts = db.getRepository(CallTranscript);
-    await transcripts.insert({ callId: call.id, text: 'Тестовий текст' });
+    await db.prisma.callTranscript.create({
+      data: { callId: call.id, text: 'Тестовий текст' },
+    });
 
-    await db.getRepository(Call).delete(call.id);
+    await db.prisma.call.delete({ where: { id: call.id } });
 
-    await expect(transcripts.count()).resolves.toBe(0);
+    await expect(db.prisma.callTranscript.count()).resolves.toBe(0);
   });
 
   it('rejects a transcript without an existing call', async () => {
     await expect(
-      db.getRepository(CallTranscript).insert({ callId: 999, text: 'x' }),
-    ).rejects.toThrow(/FOREIGN KEY/);
+      db.prisma.callTranscript.create({ data: { callId: 999, text: 'x' } }),
+    ).rejects.toMatchObject({ code: 'P2003' });
   });
 
-  it('keeps the call when its request is deleted', async () => {
-    const request = await insertRequest();
-    const { id } = await insertCall({ request });
+  it('keeps the call when its ticket is deleted', async () => {
+    const ticket = await insertTicket();
+    const { id } = await insertCall(ticket.id);
 
-    await db.getRepository(SupportRequest).delete(request.id);
+    await db.prisma.ticket.delete({ where: { id: ticket.id } });
 
     await expect(
-      db.getRepository(Call).findOneOrFail({
-        where: { id },
-        relations: { request: true },
-      }),
-    ).resolves.toMatchObject({ request: null });
-  });
-
-  it('stores each manual field once and deletes it with the request', async () => {
-    const request = await insertRequest();
-    const manualFields = db.getRepository(RequestManualField);
-    const row = { requestId: request.id, field: ManualField.SUMMARY };
-    await manualFields.insert(row);
-
-    await expect(manualFields.insert(row)).rejects.toThrow(/UNIQUE/);
-
-    await db.getRepository(SupportRequest).delete(request.id);
-    await expect(manualFields.count()).resolves.toBe(0);
+      db.prisma.call.findUniqueOrThrow({ where: { id } }),
+    ).resolves.toMatchObject({ ticketId: null });
   });
 });

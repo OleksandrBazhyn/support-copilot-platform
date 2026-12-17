@@ -1,9 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
-import { Call } from '../calls/call.entity.js';
 import { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
+import type { Call } from '../generated/prisma/client.js';
 import {
   ProcessingError,
   TranscriberUnavailableError,

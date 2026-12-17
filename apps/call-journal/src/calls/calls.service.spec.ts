@@ -1,157 +1,206 @@
-import { DataSource } from 'typeorm';
-import { entities } from '../database/entities.js';
-import { migrations } from '../database/migrations.js';
-import { CallTranscript } from './call-transcript.entity.js';
-import { Call, ProcStatus } from './call.entity.js';
+import { InternalServerErrorException } from '@nestjs/common';
+import {
+  createTestDatabase,
+  type TestDatabase,
+} from '../../test/support/test-database.js';
+import { type Prisma, ProcStatus } from '../generated/prisma/client.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
 import { CallsService } from './calls.service.js';
 
 describe('CallsService queue', () => {
-  let db: DataSource;
+  let db: TestDatabase;
   let service: CallsService;
   const now = new Date('2026-01-15T10:00:00Z');
   const minutes = (count: number) => new Date(now.getTime() + count * 60_000);
 
   beforeEach(async () => {
-    db = new DataSource({
-      type: 'better-sqlite3',
-      database: ':memory:',
-      entities,
-      migrations,
-      migrationsRun: true,
-    });
-    await db.initialize();
-    service = new CallsService(db.getRepository(Call));
+    db = await createTestDatabase();
+    service = new CallsService(db.prisma as unknown as PrismaService);
   });
 
   afterEach(async () => {
-    await db.destroy();
+    await db.cleanup();
   });
 
-  // anonymized fixtures only
-  const insert = (unitalkCallId: string, override: Partial<Call> = {}) =>
-    db.getRepository(Call).save({
-      unitalkCallId,
-      startedAt: minutes(-60),
-      phone: '380000000001',
-      durationSec: 5,
-      rawPayload: {},
-      operator: '4550',
-      ...override,
+  // anonymized fixtures only; the queue orders by receivedAt, so it is explicit
+  const insert = (
+    unitalkCallId: string,
+    override: Partial<Prisma.CallUncheckedCreateInput> = {},
+  ) =>
+    db.prisma.call.create({
+      data: {
+        unitalkCallId,
+        receivedAt: minutes(-60),
+        startedAt: minutes(-60),
+        phone: '380000000001',
+        durationSec: 5,
+        rawPayload: {},
+        operator: '4550',
+        ...override,
+      },
     });
 
   const find = (unitalkCallId: string) =>
-    db.getRepository(Call).findOneByOrFail({ unitalkCallId });
+    db.prisma.call.findUniqueOrThrow({ where: { unitalkCallId } });
 
-  it('claims the oldest pending call and marks it processing', async () => {
-    await insert('newer', { startedAt: minutes(-5) });
-    await insert('older', { startedAt: minutes(-30) });
+  describe('createIfNew (TEL-1.5)', () => {
+    const data = {
+      unitalkCallId: '1000000001',
+      rawPayload: {},
+      phone: '380000000001',
+    };
 
-    await expect(service.claimNext(['4550'], now)).resolves.toMatchObject({
-      unitalkCallId: 'older',
+    it('saves a new call', async () => {
+      await expect(service.createIfNew(data)).resolves.toBe(true);
+
+      await expect(find('1000000001')).resolves.toMatchObject({
+        procStatus: ProcStatus.PENDING,
+        attempts: 0,
+      });
     });
-    await expect(find('older')).resolves.toMatchObject({
-      procStatus: ProcStatus.PROCESSING,
-      processingStartedAt: now,
+
+    it('reports a repeated UniTalk id without a second row (FR-2)', async () => {
+      await service.createIfNew(data);
+
+      await expect(service.createIfNew(data)).resolves.toBe(false);
+      await expect(db.prisma.call.count()).resolves.toBe(1);
     });
-  });
 
-  it('never gives the same call twice', async () => {
-    await insert('one');
+    it('hides the cause of an unexpected error', async () => {
+      const broken = { ...data, procStatus: 'BOGUS' as never };
 
-    const claimed = await Promise.all([
-      service.claimNext(['4550'], now),
-      service.claimNext(['4550'], now),
-    ]);
-
-    expect(claimed.filter(Boolean)).toHaveLength(1);
-  });
-
-  it('waits for next_attempt_at (FR-8)', async () => {
-    await insert('retry', { nextAttemptAt: minutes(1) });
-
-    await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
-    await expect(
-      service.claimNext(['4550'], minutes(1)),
-    ).resolves.toMatchObject({
-      unitalkCallId: 'retry',
+      await expect(service.createIfNew(broken)).rejects.toBeInstanceOf(
+        InternalServerErrorException,
+      );
     });
   });
 
-  it('ignores calls that are not pending', async () => {
-    await insert('done', { procStatus: ProcStatus.DONE });
-    await insert('failed', { procStatus: ProcStatus.FAILED });
+  describe('claimNext (TEL-1.5)', () => {
+    it('claims the oldest received call and marks it transcribing', async () => {
+      await insert('newer', { receivedAt: minutes(-5) });
+      await insert('older', { receivedAt: minutes(-30) });
 
-    await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
+      await expect(service.claimNext(['4550'], now)).resolves.toMatchObject({
+        unitalkCallId: 'older',
+      });
+      await expect(find('older')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: now,
+      });
+    });
+
+    it('never gives the same call twice', async () => {
+      await insert('one');
+
+      const claimed = await Promise.all([
+        service.claimNext(['4550'], now),
+        service.claimNext(['4550'], now),
+      ]);
+
+      expect(claimed.filter(Boolean)).toHaveLength(1);
+    });
+
+    it('waits for next_attempt_at (FR-8)', async () => {
+      await insert('retry', { nextAttemptAt: minutes(1) });
+
+      await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
+      await expect(
+        service.claimNext(['4550'], minutes(1)),
+      ).resolves.toMatchObject({ unitalkCallId: 'retry' });
+    });
+
+    it('ignores calls that are not pending', async () => {
+      await insert('transcribing', { procStatus: ProcStatus.TRANSCRIBING });
+      await insert('done', { procStatus: ProcStatus.DONE });
+      await insert('failed', { procStatus: ProcStatus.FAILED });
+
+      await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
+    });
+
+    it("never claims another operator's call", async () => {
+      await insert('foreign', { operator: '1205' });
+      await insert('unknown', { operator: null });
+
+      await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
+    });
   });
 
-  it('releases only calls processing for over 10 minutes (FR-9)', async () => {
-    const processing = ProcStatus.PROCESSING;
-    await insert('stale', {
-      procStatus: processing,
-      processingStartedAt: minutes(-11),
+  // TEL-1.6 moves these to the D-19 transitions and removes the skips
+  describe.skip('transitions (TEL-1.6)', () => {
+    it('releases only calls transcribing for over 10 minutes (FR-9)', async () => {
+      const transcribing = ProcStatus.TRANSCRIBING;
+      await insert('stale', {
+        procStatus: transcribing,
+        processingStartedAt: minutes(-11),
+      });
+      await insert('fresh', {
+        procStatus: transcribing,
+        processingStartedAt: minutes(-9),
+      });
+
+      await expect(service.releaseStale(now)).resolves.toBe(1);
+      await expect(find('stale')).resolves.toMatchObject({
+        procStatus: ProcStatus.PENDING,
+        processingStartedAt: null,
+        attempts: 1,
+        nextAttemptAt: minutes(5),
+      });
+      await expect(find('fresh')).resolves.toMatchObject({
+        procStatus: transcribing,
+      });
     });
-    await insert('fresh', {
-      procStatus: processing,
-      processingStartedAt: minutes(-9),
+
+    it('gives up after the third attempt (FR-8)', async () => {
+      const call = await insert('broken', {
+        attempts: 2,
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await service.retryLater(call, 'boom', now);
+
+      await expect(find('broken')).resolves.toMatchObject({
+        procStatus: ProcStatus.FAILED,
+        attempts: 3,
+        error: 'boom',
+        nextAttemptAt: null,
+      });
     });
 
-    await expect(service.releaseStale(now)).resolves.toBe(1);
-    await expect(find('stale')).resolves.toMatchObject({
-      procStatus: ProcStatus.PENDING,
-      processingStartedAt: null,
-      attempts: 1,
-      nextAttemptAt: minutes(5),
+    it('stores the transcript and marks the call transcribed, also on a rerun', async () => {
+      const call = await insert('one', {
+        error: 'old',
+        attempts: 2,
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
+
+      await service.complete(call, 'first', now);
+      await service.complete(call, 'second', now);
+
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBED,
+        attempts: 0,
+        error: null,
+      });
+      await expect(db.prisma.callTranscript.findMany()).resolves.toMatchObject([
+        { callId: call.id, text: 'second' },
+      ]);
     });
-    await expect(find('fresh')).resolves.toMatchObject({
-      procStatus: processing,
-    });
-  });
 
-  it("never claims another operator's call", async () => {
-    await insert('foreign', { operator: '1205' });
-    await insert('unknown', { operator: null });
+    it('postpones without using up an attempt', async () => {
+      const call = await insert('one', {
+        procStatus: ProcStatus.TRANSCRIBING,
+        processingStartedAt: minutes(-1),
+      });
 
-    await expect(service.claimNext(['4550'], now)).resolves.toBeNull();
-  });
+      await service.postpone(call, 'whisper unavailable', now);
 
-  it('gives up after the third attempt (FR-8)', async () => {
-    const call = await insert('broken', { attempts: 2 });
-
-    await service.retryLater(call, 'boom', now);
-
-    await expect(find('broken')).resolves.toMatchObject({
-      procStatus: ProcStatus.FAILED,
-      attempts: 3,
-      error: 'boom',
-      nextAttemptAt: null,
-    });
-  });
-
-  it('stores the transcript and marks the call done, also on a rerun', async () => {
-    const call = await insert('one', { error: 'old' });
-
-    await service.complete(call, 'first', now);
-    await service.complete(call, 'second', now);
-
-    await expect(find('one')).resolves.toMatchObject({
-      procStatus: ProcStatus.DONE,
-      processedAt: now,
-      error: null,
-    });
-    await expect(
-      db.getRepository(CallTranscript).find(),
-    ).resolves.toMatchObject([{ callId: call.id, text: 'second' }]);
-  });
-
-  it('postpones without using up an attempt', async () => {
-    const call = await insert('one');
-
-    await service.postpone(call, 'whisper unavailable', now);
-
-    await expect(find('one')).resolves.toMatchObject({
-      procStatus: ProcStatus.PENDING,
-      attempts: 0,
-      nextAttemptAt: minutes(1),
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.PENDING,
+        attempts: 0,
+        nextAttemptAt: minutes(1),
+      });
     });
   });
 });

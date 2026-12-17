@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
-import type { Call } from '../calls/call.entity.js';
 import type { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
+import type { Call } from '../generated/prisma/client.js';
 import {
   ProcessingError,
   TranscriberUnavailableError,
