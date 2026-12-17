@@ -11,7 +11,7 @@
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "npm run test:e2e --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "start:dev": "npm run start:dev -w call-log",
-    "compose": "docker compose --env-file apps/call-log/.env -f infra/docker-compose.yaml"
+    "start:dev": "npm run start:dev -w call-journal",
+    "compose": "docker compose --env-file apps/call-journal/.env -f infra/docker-compose.yaml"
   }
 }

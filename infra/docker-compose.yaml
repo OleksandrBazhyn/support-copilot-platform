@@ -2,13 +2,13 @@
 name: support-copilot
 
 services:
-  call-log:
+  call-journal:
     build:
       context: ..
-      dockerfile: apps/call-log/Dockerfile
+      dockerfile: apps/call-journal/Dockerfile
     restart: unless-stopped
     init: true
-    env_file: ../apps/call-log/.env
+    env_file: ../apps/call-journal/.env
     # these override .env inside the container
     environment:
       # listen on all container interfaces, otherwise the published port is dead
@@ -28,7 +28,7 @@ services:
 
   # speech to text for the app only: no published ports
   whisper:
-    build: ../apps/call-log/whisper
+    build: ../apps/call-journal/whisper
     restart: unless-stopped
     init: true
     environment:
@@ -50,7 +50,7 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
     depends_on:
-      - call-log
+      - call-journal
 
   n8n:
     image: docker.io/n8nio/n8n:latest
