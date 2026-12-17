@@ -9,6 +9,9 @@ COPY apps/call-journal/package.json ./apps/call-journal/
 COPY packages/uspacy-client/package.json ./packages/uspacy-client/
 RUN npm ci
 COPY apps/call-journal/nest-cli.json apps/call-journal/tsconfig.json apps/call-journal/tsconfig.build.json ./apps/call-journal/
+# the build runs `prisma generate` (prebuild), the client is not in git
+COPY apps/call-journal/prisma ./apps/call-journal/prisma
+COPY apps/call-journal/prisma7.config.ts ./apps/call-journal/
 COPY apps/call-journal/src ./apps/call-journal/src
 RUN npm run build -w call-journal && npm prune --omit=dev \
   # npm nests a dependency here only on a version conflict

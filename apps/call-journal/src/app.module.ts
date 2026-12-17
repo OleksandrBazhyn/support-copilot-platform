@@ -11,6 +11,7 @@ import { migrations } from './database/migrations.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ProcessingModule } from './processing/processing.module.js';
+import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { ProcessingModule } from './processing/processing.module.js';
     WebhookModule,
     ScheduleModule.forRoot(),
     ProcessingModule,
+    PrismaModule,
   ],
   controllers: [AppController],
   providers: [AppService],
