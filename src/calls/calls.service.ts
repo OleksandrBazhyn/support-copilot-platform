@@ -12,11 +12,13 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
+import { CallTranscript } from './call-transcript.entity.js';
 import { Call, ProcStatus } from './call.entity.js';
 
 const STALE_AFTER_MS = 10 * 60 * 1000;
 const RETRY_STEP_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
+const UNAVAILABLE_PAUSE_MS = 60 * 1000;
 
 export type NewCall = Pick<
   Call,
@@ -119,6 +121,41 @@ export class CallsService {
       nextAttemptAt: exhausted
         ? null
         : new Date(now.getTime() + attempts * RETRY_STEP_MS),
+    });
+  }
+
+  // the transcript and the status change together or not at all
+  async complete(call: Call, text: string, now = new Date()): Promise<void> {
+    await this.calls.manager.transaction(async (manager) => {
+      await manager.upsert(CallTranscript, { callId: call.id, text }, [
+        'callId',
+      ]);
+      await manager.update(Call, call.id, {
+        procStatus: ProcStatus.DONE,
+        processedAt: now,
+        processingStartedAt: null,
+        nextAttemptAt: null,
+        error: null,
+      });
+    });
+  }
+
+  async skip(call: Call, reason: string, now = new Date()): Promise<void> {
+    await this.calls.update(call.id, {
+      procStatus: ProcStatus.SKIPPED,
+      error: reason,
+      processedAt: now,
+      processingStartedAt: null,
+    });
+  }
+
+  // back to the queue without using up an attempt
+  async postpone(call: Call, reason: string, now = new Date()): Promise<void> {
+    await this.calls.update(call.id, {
+      procStatus: ProcStatus.PENDING,
+      error: reason,
+      processingStartedAt: null,
+      nextAttemptAt: new Date(now.getTime() + UNAVAILABLE_PAUSE_MS),
     });
   }
 }

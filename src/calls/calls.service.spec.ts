@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import { entities } from '../database/entities.js';
 import { migrations } from '../database/migrations.js';
+import { CallTranscript } from './call-transcript.entity.js';
 import { Call, ProcStatus } from './call.entity.js';
 import { CallsService } from './calls.service.js';
 
@@ -123,6 +124,34 @@ describe('CallsService queue', () => {
       attempts: 3,
       error: 'boom',
       nextAttemptAt: null,
+    });
+  });
+
+  it('stores the transcript and marks the call done, also on a rerun', async () => {
+    const call = await insert('one', { error: 'old' });
+
+    await service.complete(call, 'first', now);
+    await service.complete(call, 'second', now);
+
+    await expect(find('one')).resolves.toMatchObject({
+      procStatus: ProcStatus.DONE,
+      processedAt: now,
+      error: null,
+    });
+    await expect(
+      db.getRepository(CallTranscript).find(),
+    ).resolves.toMatchObject([{ callId: call.id, text: 'second' }]);
+  });
+
+  it('postpones without using up an attempt', async () => {
+    const call = await insert('one');
+
+    await service.postpone(call, 'whisper unavailable', now);
+
+    await expect(find('one')).resolves.toMatchObject({
+      procStatus: ProcStatus.PENDING,
+      attempts: 0,
+      nextAttemptAt: minutes(1),
     });
   });
 });

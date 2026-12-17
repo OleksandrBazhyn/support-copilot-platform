@@ -16,6 +16,7 @@ describe('validateEnv', () => {
       OPERATOR_EXTENSIONS: ['4550'],
       PORT: 8080,
       HOST: '127.0.0.1',
+      WHISPER_URL: 'http://whisper:8000',
     });
   });
 
@@ -38,6 +39,7 @@ describe('envSchema', () => {
     NODE_ENV: 'development',
     PORT: 3000,
     HOST: '127.0.0.1',
+    WHISPER_URL: 'http://127.0.0.1:8000',
     WEBHOOK_TOKEN: token,
     OPERATOR_EXTENSIONS: '4550, 4551',
   };
@@ -78,6 +80,7 @@ describe('envSchema', () => {
       { OPERATOR_EXTENSIONS: undefined },
       'OPERATOR_EXTENSIONS',
     ],
+    ['WHISPER_URL is not a URL', { WHISPER_URL: 'whisper' }, 'WHISPER_URL'],
   ])('rejects when %s', (_case, override, variable) => {
     const result = envSchema.safeParse({ ...valid, ...override });
 

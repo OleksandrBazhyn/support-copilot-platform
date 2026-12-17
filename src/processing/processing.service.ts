@@ -1,8 +1,25 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
+import { Call } from '../calls/call.entity.js';
 import { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
+import {
+  ProcessingError,
+  TranscriberUnavailableError,
+} from './processing.errors.js';
+import { RecordingDownloader } from './recording.downloader.js';
+import {
+  TRANSCRIPTION_PROVIDER,
+  type TranscriptionProvider,
+} from './transcription.provider.js';
+
+// our own messages are safe; for anything else only the class name, since
+// query parameters may hold the transcript or the phone
+const reasonOf = (error: unknown): string => {
+  if (error instanceof ProcessingError) return error.message;
+  return error instanceof Error ? error.constructor.name : 'unknown';
+};
 
 @Injectable()
 export class ProcessingService {
@@ -12,6 +29,9 @@ export class ProcessingService {
   constructor(
     private readonly callsService: CallsService,
     private readonly config: ConfigService<Env, true>,
+    private readonly recordings: RecordingDownloader,
+    @Inject(TRANSCRIPTION_PROVIDER)
+    private readonly transcriber: TranscriptionProvider,
   ) {}
 
   // @Interval does not wait for the previous run, hence the flag: calls are
@@ -27,15 +47,38 @@ export class ProcessingService {
       const call = await this.callsService.claimNext(
         this.config.get('OPERATOR_EXTENSIONS', { infer: true }),
       );
-      if (!call) return;
-      this.logger.log(`call ${call.unitalkCallId}: processing`);
-      // TODO step 3b/3c: download the recording and transcribe it
+      if (call) await this.process(call);
     } catch (error) {
-      // the class name only: query parameters may hold personal data
-      const name = error instanceof Error ? error.constructor.name : 'unknown';
-      this.logger.error(`worker failed (${name})`);
+      this.logger.error(`worker failed (${reasonOf(error)})`);
     } finally {
       this.running = false;
+    }
+  }
+
+  private async process(call: Call): Promise<void> {
+    const id = `call ${call.unitalkCallId}`;
+    try {
+      if (call.durationSec === 0) {
+        await this.callsService.skip(call, 'no conversation');
+        this.logger.log(`${id}: skipped (no conversation)`);
+        return;
+      }
+      this.logger.log(`${id}: transcribing`);
+      const { link } =
+        (call.rawPayload as { call?: { link?: unknown } }).call ?? {};
+      const audio = await this.recordings.download(link);
+      const text = await this.transcriber.transcribe(audio);
+      // step 4 (LLM) will continue from here
+      await this.callsService.complete(call, text);
+      this.logger.log(`${id}: done`);
+    } catch (error) {
+      const reason = reasonOf(error);
+      this.logger.warn(`${id}: ${reason}`);
+      if (error instanceof TranscriberUnavailableError) {
+        await this.callsService.postpone(call, reason);
+      } else {
+        await this.callsService.retryLater(call, reason);
+      }
     }
   }
 }
