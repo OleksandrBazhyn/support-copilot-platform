@@ -70,7 +70,7 @@ export class ProcessingService {
       const text = await this.transcriber.transcribe(audio);
       // step 4 (LLM) will continue from here
       await this.callsService.complete(call, text);
-      this.logger.log(`${id}: done`);
+      this.logger.log(`${id}: transcribed`);
     } catch (error) {
       const reason = reasonOf(error);
       this.logger.warn(`${id}: ${reason}`);
