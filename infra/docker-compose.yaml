@@ -1,9 +1,14 @@
+# keeps the existing volumes (support-copilot_*) regardless of the folder name
+name: support-copilot
+
 services:
-  app:
-    build: .
+  call-log:
+    build:
+      context: ..
+      dockerfile: apps/call-log/Dockerfile
     restart: unless-stopped
     init: true
-    env_file: .env
+    env_file: ../apps/call-log/.env
     # these override .env inside the container
     environment:
       # listen on all container interfaces, otherwise the published port is dead
@@ -16,10 +21,14 @@ services:
       - '127.0.0.1:3000:3000'
     volumes:
       - sqlite-data:/app/data
+    networks:
+      default:
+        # the Cloudflare tunnel routes to http://app:3000
+        aliases: [app]
 
   # speech to text for the app only: no published ports
   whisper:
-    build: ./whisper
+    build: ../apps/call-log/whisper
     restart: unless-stopped
     init: true
     environment:
@@ -41,8 +50,21 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
     depends_on:
-      - app
+      - call-log
+
+  n8n:
+    image: docker.io/n8nio/n8n:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      GENERIC_TIMEZONE: Europe/Kyiv
+      TZ: Europe/Kyiv
+    ports:
+      - '127.0.0.1:5678:5678'
+    volumes:
+      - n8n-data:/home/node/.n8n
 
 volumes:
   sqlite-data:
   whisper-models:
+  n8n-data:
