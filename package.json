@@ -13,5 +13,9 @@
     "lint": "npm run lint --workspaces --if-present",
     "start:dev": "npm run start:dev -w call-journal",
     "compose": "docker compose --env-file apps/call-journal/.env -f infra/docker-compose.yaml"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "better-sqlite3@12.11.1": true
   }
 }
