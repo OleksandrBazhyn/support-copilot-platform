@@ -41,6 +41,8 @@ export const createTranscriber = (
 // unset (validateEnv)
 const noLlm: LlmProvider = {
   writeNote: () => Promise.reject(new ProcessingError('llm is not configured')),
+  analyzeCall: () =>
+    Promise.reject(new ProcessingError('llm is not configured')),
 };
 
 // replacing OpenAI is a new class and this one line (D-51)

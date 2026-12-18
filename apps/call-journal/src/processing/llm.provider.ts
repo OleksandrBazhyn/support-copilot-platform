@@ -23,6 +23,103 @@ export const callNoteSchema = z
 
 export type CallNote = z.infer<typeof callNoteSchema>;
 
+// Statuses are named as `TicketStatus` of the schema, but the domain interface
+// does not import generated Prisma code; the caller maps (TEL-5.5).
+export type CandidateStatus =
+  'IN_PROGRESS' | 'TASK_ASSIGNED' | 'DONE' | 'UNPROCESSED';
+// "Неопрацьовано" is never chosen by the LLM (D-20)
+export const TICKET_STATUSES = [
+  'IN_PROGRESS',
+  'TASK_ASSIGNED',
+  'DONE',
+] as const;
+export type TicketStatusChoice = (typeof TICKET_STATUSES)[number];
+
+export interface CandidateTicket {
+  id: number;
+  summary: string;
+  status: CandidateStatus;
+  /** names of the products */
+  products: string[];
+  requestType: string | null;
+}
+
+export interface CallAnalysisInput {
+  transcript: string;
+  candidates: CandidateTicket[];
+  /** the reference: the model sees the descriptions (D-27) */
+  products: Array<{ name: string; description: string | null }>;
+  /** names of the request types */
+  requestTypes: string[];
+}
+
+export interface CallAnalysis {
+  has_content: boolean;
+  call_summary: string;
+  is_technical: boolean;
+  ticket_id: number | null;
+  ticket_summary: string;
+  ticket_status: TicketStatusChoice;
+  products: string[];
+  request_type: string | null;
+}
+
+// The lists of one call (candidates, products, types) are the only allowed
+// values: the schema is built per call. Like `callNoteSchema`, it enforces the
+// invariants, not the prompt (D-53).
+export const callAnalysisSchema = (input: CallAnalysisInput) => {
+  const ids = new Set(input.candidates.map((candidate) => candidate.id));
+  const products = new Set(input.products.map((product) => product.name));
+  const types = new Set(input.requestTypes);
+  return (
+    z
+      .object({
+        has_content: z.boolean(),
+        call_summary: z.string(),
+        is_technical: z.boolean(),
+        // the ticket fields are checked below, and only for a call with
+        // content: without it they are ignored (D-23)
+        ticket_id: z.number().nullable(),
+        ticket_summary: z.string(),
+        ticket_status: z.string(),
+        products: z.array(z.string()),
+        request_type: z.string().nullable(),
+      })
+      .superRefine((value, context) => {
+        if (!value.has_content) return;
+        const bad =
+          value.call_summary.trim() === '' ||
+          value.ticket_summary.trim() === '' ||
+          (value.ticket_id !== null && !ids.has(value.ticket_id)) ||
+          !(TICKET_STATUSES as readonly string[]).includes(
+            value.ticket_status,
+          ) ||
+          value.products.some((name) => !products.has(name)) ||
+          new Set(value.products).size !== value.products.length ||
+          (value.request_type !== null && !types.has(value.request_type));
+        if (bad) context.addIssue({ code: 'custom', message: 'invalid' });
+      })
+      // neutral values for a call without content: nothing reads them
+      .transform((value): CallAnalysis =>
+        value.has_content
+          ? {
+              ...value,
+              ticket_status: value.ticket_status as TicketStatusChoice,
+            }
+          : {
+              has_content: false,
+              call_summary: '',
+              is_technical: false,
+              ticket_id: null,
+              ticket_summary: '',
+              ticket_status: 'IN_PROGRESS',
+              products: [],
+              request_type: null,
+            },
+      )
+  );
+};
+
 export interface LlmProvider {
   /**
    * `transcript` is not empty after `trim` (an empty one is decided without
@@ -30,4 +127,12 @@ export interface LlmProvider {
    * answer that is still invalid after one repeat throws `ProcessingError`.
    */
   writeNote(transcript: string): Promise<CallNote>;
+
+  /**
+   * One call: the note, and the decision which candidate ticket the call
+   * belongs to (`null` = a new one), with the ticket's summary, status and
+   * categories. Same errors as `writeNote`. A call without content gets the
+   * neutral ticket fields, which are not to be used (D-23).
+   */
+  analyzeCall(input: CallAnalysisInput): Promise<CallAnalysis>;
 }

@@ -1,3 +1,5 @@
+import type { CallAnalysisInput } from './llm.provider.js';
+
 // The text of the prompt lives apart from the adapter (D-51): the model
 // comparison (TEL-4.3) and another provider use the same words.
 // The note format comes from docs/postman ("CRM нотатка", D-9).
@@ -27,3 +29,57 @@ call_summary: нотатка в CRM. Пиши так, як фахівець пі
 
 export const noteInput = (transcript: string): string =>
   `Транскрипт розмови:\n${transcript}`;
+
+// The same note rules as above, plus the ticket decision (FR-12, D-20, D-25,
+// D-27). The values the model may use are in the JSON schema of the request;
+// the text only explains how to choose.
+export const ANALYSIS_INSTRUCTIONS = `${NOTE_INSTRUCTIONS.replace(
+  'заповни три поля',
+  'заповни поля нотатки й звернення',
+)}
+
+Далі поля звернення. Якщо has_content = false, вони не використовуються: заповни їх будь-якими допустимими значеннями.
+
+ticket_id: до якого з кандидатів належить цей дзвінок, або null, якщо це нове звернення.
+- Лише id зі списку кандидатів. Кандидатів може не бути: тоді null.
+- Один дзвінок належить одному зверненню, навіть коли питань кілька: усі вони в одній суті.
+- При сумніві став null: зайвий рядок видно й можна злити, а хибно переписану суть звернення — ні.
+
+ticket_summary: суть звернення, 1-3 речення за схемою «проблема → що зроблено → результат», без імен, телефонів і кодів. Якщо дзвінок належить кандидату, перепиши суть з урахуванням попередньої суті й цього дзвінка, нічого суттєвого не втрачаючи.
+
+ticket_status: стан звернення після цього дзвінка.
+- DONE (Завершено): проблему вирішено і клієнт сам це підтвердив. Без підтвердження клієнта не став DONE.
+- TASK_ASSIGNED (Поставлено задачу): проблему передано іншому виконавцю (розробнику, вендору, менеджеру, іншому відділу) або на неї заведено задачу, і вирішення чекає на цього виконавця, а не на клієнта чи оператора.
+- IN_PROGRESS (В роботі): в інших випадках.
+
+products: повний набір продуктів звернення (не лише нових у цьому дзвінку), з урахуванням кандидата, якщо він є. Обирай із довідника, за описами. Продуктів стільки, скільки торкається розмова. Зарплатний звіт: формування в модулі — «Зарплата»; подання, квитанції, помилки відправлення — «Звітність»; обидва — обидва. Cashalot і його реєстрація в ДПС — «Кашалот» і «ПРРО».
+
+request_type: тип звернення рівно одним значенням зі списку типів.
+- null, коли з розмови не зрозуміло, який це тип.
+- «Інше», коли тип зрозумілий, але його немає в списку.`;
+
+const orNone = (items: string[]): string =>
+  items.length > 0 ? items.join(', ') : 'немає';
+
+export const analysisInput = (input: CallAnalysisInput): string => {
+  const candidates =
+    input.candidates.length > 0
+      ? input.candidates
+          .map(
+            (c) =>
+              `- id: ${c.id}\n  суть: ${c.summary}\n  статус: ${c.status}\n  продукти: ${orNone(c.products)}\n  тип: ${c.requestType ?? 'не визначено'}`,
+          )
+          .join('\n')
+      : 'немає';
+  const products = input.products
+    .map((p) =>
+      p.description ? `- ${p.name}: ${p.description}` : `- ${p.name}`,
+    )
+    .join('\n');
+  return [
+    `Кандидати (звернення цього клієнта):\n${candidates}`,
+    `Довідник продуктів:\n${products || 'немає'}`,
+    `Типи звернень: ${orNone(input.requestTypes)}`,
+    `Транскрипт розмови:\n${input.transcript}`,
+  ].join('\n\n');
+};
