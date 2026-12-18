@@ -44,7 +44,7 @@ describe('API key guard on the whole app (e2e)', () => {
   it('rejects an unknown key', async () => {
     const response = await request(app.getHttpServer())
       .get('/probe')
-      .set('x-api-key', 'c'.repeat(32));
+      .set('x-api-key', 'x'.repeat(8) + FIXTURE_KEYS.n8n.slice(8));
 
     expect(response.status).toBe(401);
     expect(response.body).toEqual({ error: 'unauthorized' });

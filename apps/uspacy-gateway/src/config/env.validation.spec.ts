@@ -1,6 +1,7 @@
 import { validateEnv } from './env.validation.js';
 
-const key = (char: string) => char.repeat(32);
+// 32 characters, all different enough to pass the strength check
+const key = (id: string) => id.padEnd(32, 'q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp');
 const required = {
   USPACY_DOMAIN: 'company.example.test',
   USPACY_EMAIL: 'gateway@example.test',
@@ -68,7 +69,16 @@ describe('validateEnv', () => {
       expect(message).not.toContain(short);
     });
 
-    it.each(['n8n', ':' + 'a'.repeat(32), `n8n:${'a'.repeat(32)}:x`])(
+    it('rejects a key made of too few different characters', () => {
+      const weak = 'ab'.repeat(16);
+
+      const message = messageFor({ GATEWAY_KEYS: `n8n:${weak}` });
+
+      expect(message).toContain('different characters');
+      expect(message).not.toContain(weak);
+    });
+
+    it.each(['n8n', ':' + key('a'), `n8n:${key('a')}:x`])(
       'rejects a malformed pair %#',
       (pair) => {
         expect(() => validateEnv({ ...required, GATEWAY_KEYS: pair })).toThrow(

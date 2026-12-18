@@ -8,8 +8,8 @@ import type { Env } from '../config/env.validation.js';
 import { ApiKeyGuard, type AuthenticatedRequest } from './api-key.guard.js';
 
 const keys = {
-  'call-journal': 'a'.repeat(32),
-  n8n: 'b'.repeat(32),
+  'call-journal': 'cj-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp',
+  n8n: 'n8-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp9',
 };
 
 const createGuard = () => {
@@ -56,9 +56,15 @@ describe('ApiKeyGuard', () => {
   it.each([
     ['missing', {}],
     ['empty', { 'x-api-key': '' }],
-    ['unknown', { 'x-api-key': 'c'.repeat(32) }],
-    ['a prefix of a real key', { 'x-api-key': 'a'.repeat(31) }],
-    ['a real key with an extra character', { 'x-api-key': 'a'.repeat(33) }],
+    ['unknown', { 'x-api-key': 'zz-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp' }],
+    [
+      'a prefix of a real key',
+      { 'x-api-key': keys['call-journal'].slice(0, -1) },
+    ],
+    [
+      'a real key with an extra character',
+      { 'x-api-key': keys['call-journal'] + 'x' },
+    ],
   ])(
     'rejects a %s key with a body that only says unauthorized',
     (_, headers) => {

@@ -11,6 +11,11 @@ const splitList = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
+// Catches the typo, not a weak secret: 32 times "a" fails, a pattern such as
+// "abcdefgh" repeated does not. The real protection is generating the key
+// with `openssl rand`, as .env.example says.
+const MIN_DISTINCT_KEY_CHARS = 8;
+
 // A message never repeats the value: a rejected key must not reach the logs.
 const consumerKey = z
   .string()
@@ -21,6 +26,9 @@ const consumerKey = z
   .transform((pair) => {
     const [name, key] = pair.split(':') as [string, string];
     return { name, key };
+  })
+  .refine(({ key }) => new Set(key).size >= MIN_DISTINCT_KEY_CHARS, {
+    message: `GATEWAY_KEYS: a key needs at least ${MIN_DISTINCT_KEY_CHARS} different characters; generate one with openssl rand -hex 32`,
   });
 
 export const envSchema = z.object({
