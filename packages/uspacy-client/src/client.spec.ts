@@ -38,6 +38,8 @@ interface Received {
   authorization?: string;
   body: string;
 }
+/** A fixed reply, or one that depends on the request. */
+type Rule = Reply | ((request: Received) => Reply);
 
 // session(1) hands out `jwt-1` and `refresh-1`
 const session = (n: number, expireInSeconds = HOUR): Reply => ({
@@ -52,7 +54,7 @@ const session = (n: number, expireInSeconds = HOUR): Reply => ({
 describe('UspacyClient', () => {
   let server: Server;
   let baseUrl: string;
-  let replies: Record<string, Reply>;
+  let replies: Record<string, Rule>;
   let requests: Received[];
   let clock: number;
 
@@ -90,7 +92,11 @@ describe('UspacyClient', () => {
       request.setEncoding('utf8');
       request.on('data', (chunk: string) => (received.body += chunk));
       request.on('end', () => {
-        const reply = replies[request.url ?? ''] ?? { status: 404, body: '' };
+        const rule = replies[request.url ?? ''];
+        const reply =
+          typeof rule === 'function'
+            ? rule(received)
+            : (rule ?? { status: 404, body: '' });
         response.writeHead(reply.status).end(reply.body);
       });
     });
@@ -280,10 +286,36 @@ describe('UspacyClient', () => {
       expect(to(TRANSCRIBE)[1].authorization).toBe('Bearer jwt-3');
     });
 
+    it('signs in once for concurrent first calls', async () => {
+      const uspacy = client();
+
+      await Promise.all([1, 2, 3, 4, 5].map(() => call(uspacy)));
+
+      expect(to(SIGN_IN)).toHaveLength(1);
+      expect(to(TRANSCRIBE)).toHaveLength(5);
+    });
+
+    it('refreshes once for concurrent calls', async () => {
+      const uspacy = client();
+      await call(uspacy);
+      clock += HOUR * 1000;
+
+      await Promise.all([1, 2, 3, 4, 5].map(() => call(uspacy)));
+
+      expect(to(REFRESH)).toHaveLength(1);
+      expect(to(SIGN_IN)).toHaveLength(1);
+      expect(
+        to(TRANSCRIBE)
+          .slice(1)
+          .every((r) => r.authorization === 'Bearer jwt-2'),
+      ).toBe(true);
+    });
+
     it('fails with UspacyAuthError when the sign-in is refused', async () => {
       replies[SIGN_IN] = { status: 401, body: SECRET_REPLY };
 
       await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
+      expect(to(SIGN_IN)).toHaveLength(1);
       expect(to(TRANSCRIBE)).toHaveLength(0);
     });
 
@@ -327,6 +359,55 @@ describe('UspacyClient', () => {
         refreshToken: 'refresh-1',
         expiresAt: clock + HOUR * 1000,
       });
+    });
+  });
+
+  describe('401 on the endpoint', () => {
+    const rejectJwt1 = (request: Received): Reply =>
+      request.authorization === 'Bearer jwt-1'
+        ? { status: 401, body: '' }
+        : { status: 200, body: '{"transcript":"текст","seconds":3}' };
+
+    it('renews the token and repeats the request once', async () => {
+      replies[TRANSCRIBE] = rejectJwt1;
+
+      await expect(call()).resolves.toMatchObject({ transcript: 'текст' });
+
+      expect(to(REFRESH)).toHaveLength(1);
+      expect(to(REFRESH)[0].authorization).toBe('Bearer refresh-1');
+      expect(to(TRANSCRIBE).map((r) => r.authorization)).toEqual([
+        'Bearer jwt-1',
+        'Bearer jwt-2',
+      ]);
+    });
+
+    it('fails with UspacyAuthError after a second 401, without a loop', async () => {
+      replies[TRANSCRIBE] = { status: 401, body: '' };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
+
+      expect(to(TRANSCRIBE)).toHaveLength(2);
+      expect(to(REFRESH)).toHaveLength(1);
+    });
+
+    it('does not repeat on 403', async () => {
+      replies[TRANSCRIBE] = { status: 403, body: '' };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
+
+      expect(to(TRANSCRIBE)).toHaveLength(1);
+      expect(to(REFRESH)).toHaveLength(0);
+    });
+
+    it('renews once when several concurrent calls are rejected', async () => {
+      const uspacy = client();
+      await call(uspacy);
+      replies[TRANSCRIBE] = rejectJwt1;
+
+      await Promise.all([1, 2, 3, 4, 5].map(() => call(uspacy)));
+
+      expect(to(REFRESH)).toHaveLength(1);
+      expect(to(SIGN_IN)).toHaveLength(1);
     });
   });
 });

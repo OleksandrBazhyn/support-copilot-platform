@@ -6,7 +6,11 @@ import {
   UspacyContractError,
   UspacyUnavailableError,
 } from './errors.js';
-import { MemoryTokenStore, type TokenStore } from './token-store.js';
+import {
+  MemoryTokenStore,
+  type StoredToken,
+  type TokenStore,
+} from './token-store.js';
 
 /** A token this close to its end is renewed before the request. */
 const REFRESH_MARGIN_MS = 60_000;
@@ -27,6 +31,8 @@ export class UspacyClient {
   private readonly credentials: { email: string; password: string };
   private readonly tokenStore: TokenStore;
   private readonly now: () => number;
+  /** The renewal in flight: concurrent calls wait for it instead of starting their own. */
+  private renewing: Promise<string> | undefined;
 
   constructor(options: UspacyClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -35,19 +41,52 @@ export class UspacyClient {
     this.now = options.now ?? Date.now;
   }
 
-  call<B extends z.ZodType, R extends z.ZodType>(
+  async call<B extends z.ZodType, R extends z.ZodType>(
     endpoint: Endpoint<B, R>,
     body: z.input<B>,
   ): Promise<z.output<R>> {
-    return this.send(endpoint, body, () => this.validToken());
+    // the token of the first attempt, to tell which one Uspacy rejected
+    const first: { token?: string } = {};
+    try {
+      return await this.send(endpoint, body, async () => {
+        first.token = await this.validToken();
+        return first.token;
+      });
+    } catch (error) {
+      // 401 from this very endpoint (not from sign-in): the token died before
+      // its time. One more try with a renewed token; a second 401 is final.
+      const rejected =
+        error instanceof UspacyAuthError &&
+        error.status === 401 &&
+        error.endpoint === endpoint.name;
+      if (!rejected || first.token === undefined) throw error;
+    }
+    return this.send(endpoint, body, () => this.validToken(first.token));
   }
 
-  /** A live token: the stored one, a refreshed one, or a new sign-in. */
-  private async validToken(): Promise<string> {
+  /**
+   * A live token: the stored one, a refreshed one, or a new sign-in.
+   * `rejected` is a token Uspacy just refused: it is not live, whatever its
+   * expiry says.
+   */
+  private async validToken(rejected?: string): Promise<string> {
     const stored = await this.tokenStore.get();
-    if (stored && this.now() < stored.expiresAt - REFRESH_MARGIN_MS) {
+    if (
+      stored &&
+      stored.token !== rejected &&
+      this.now() < stored.expiresAt - REFRESH_MARGIN_MS
+    ) {
       return stored.token;
     }
+    // no await between the check above and this line: calls that need a new
+    // token at the same time all share one renewal
+    this.renewing ??= this.renewal(stored).finally(() => {
+      this.renewing = undefined;
+    });
+    return this.renewing;
+  }
+
+  private async renewal(stored: StoredToken | undefined): Promise<string> {
     if (stored) {
       try {
         return await this.renew(
