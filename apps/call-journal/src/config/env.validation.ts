@@ -27,6 +27,9 @@ export const envSchema = z.object({
   // how many database copies of each kind (on shutdown, before a migration)
   // are kept in `backups/` next to the database file
   BACKUP_KEEP: z.coerce.number().int().min(1).max(365).default(14),
+  // how many days back a call looks for a ticket to join (D-20); counted from
+  // the call's start, not from now
+  TICKET_CANDIDATE_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   // false: calls are accepted and queued, but the worker leaves them pending
   PROCESSING_ENABLED: z.stringbool().default(true),
   // the Uspacy gateway; both are needed while PROCESSING_ENABLED is true:

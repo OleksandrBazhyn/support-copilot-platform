@@ -88,9 +88,19 @@ model Ticket {
   createdAt DateTime     @default(now()) @map("created_at")
   updatedAt DateTime     @default(now()) @map("updated_at")
 
-  calls Call[]
+  // без default: звернення створюється разом із дзвінком зі змістом (D-23),
+  // тож обидва значення завжди відомі; для добору кандидатів (D-20)
+  lastCallAt  DateTime @map("last_call_at")
+  isTechnical Boolean  @map("is_technical")
 
-  @@index([contact])
+  // null = з розмови не зрозуміло; видалення типу не видаляє звернення
+  requestTypeId Int?         @map("request_type_id")
+  requestType   RequestType? @relation(fields: [requestTypeId], references: [id], onDelete: SetNull)
+
+  calls    Call[]
+  products TicketProduct[]
+
+  @@index([contact, lastCallAt])
   @@map("tickets")
 }
 
@@ -101,13 +111,28 @@ model Product {
   group       String?
   description String?
 
+  tickets TicketProduct[]
+
   @@map("products")
+}
+
+// продукти звернення: повний набір, один продукт — один раз (D-21)
+model TicketProduct {
+  ticketId  Int     @map("ticket_id")
+  ticket    Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  productId Int     @map("product_id")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([ticketId, productId])
+  @@map("ticket_products")
 }
 
 // довідник типів звернення (D-10)
 model RequestType {
   id   Int    @id @default(autoincrement())
   name String @unique
+
+  tickets Ticket[]
 
   @@map("request_types")
 }
