@@ -34,6 +34,34 @@ services:
         # the Cloudflare tunnel routes to http://app:3000
         aliases: [app]
 
+  # the only door to Uspacy (D-48): one session for everyone. Started by name,
+  # not by the daily command, until call-journal goes through it (TEL-3.3b):
+  #   npm run compose -- up -d --build uspacy-gateway
+  uspacy-gateway:
+    build:
+      context: ..
+      dockerfile: apps/uspacy-gateway/Dockerfile
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    # a transcription can take 12 minutes (D-5): `docker stop` lets one finish
+    # instead of cutting it after the default 10 s. Idle, it stops at once.
+    stop_grace_period: 13m
+    # not `required`: a missing file must not break every other command of
+    # this project (Compose reads all services). Without it the gateway
+    # refuses to start and names the variables it lacks.
+    env_file:
+      - path: ../apps/uspacy-gateway/.env
+        required: false
+    # these override .env inside the container
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3001
+      NODE_ENV: production
+    ports:
+      # reachable from this machine only, not from the LAN
+      - '127.0.0.1:3001:3001'
+
   # speech to text for the app only: no published ports.
   # The spare transcriber (D-12): the daily command does not start it, and the
   # app turns to it only while Uspacy is unavailable. To use it, set

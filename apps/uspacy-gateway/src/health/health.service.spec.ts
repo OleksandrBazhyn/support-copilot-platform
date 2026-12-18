@@ -65,6 +65,20 @@ describe('HealthService', () => {
     );
   });
 
+  it('does not start a second request to a Uspacy that is still stalled', async () => {
+    const health = vi.fn(() => new Promise<UspacyHealth>(() => {}));
+    const service = new HealthService({ health } as unknown as UspacyClient);
+
+    const first = service.check();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await first;
+    const second = service.check();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await second;
+
+    expect(health).toHaveBeenCalledTimes(1);
+  });
+
   it('waits a minute before asking again after a rejected login', async () => {
     const { service, health } = setup(
       { status: 'auth_failed' },

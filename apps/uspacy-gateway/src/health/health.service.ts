@@ -31,6 +31,11 @@ export class HealthService {
   private cached: { until: number; report: HealthReport } | undefined;
   /** The check in flight: calls that arrive meanwhile wait for it. */
   private checking: Promise<HealthReport> | undefined;
+  /**
+   * The request to Uspacy itself. It outlives a check that timed out, so a
+   * stalled Uspacy gets one request at a time, not one more every 10 s.
+   */
+  private request: Promise<UspacyHealth> | undefined;
   /** What was logged last: the status and why. */
   private last: { status: UspacyHealth['status']; detail?: string } | undefined;
 
@@ -47,7 +52,10 @@ export class HealthService {
   }
 
   private async refresh(): Promise<HealthReport> {
-    const health = await this.withTimeout(this.uspacy.health());
+    this.request ??= this.uspacy.health().finally(() => {
+      this.request = undefined;
+    });
+    const health = await this.withTimeout(this.request);
     this.noteChange(health);
     const report = { status: health.status };
     const ttl =

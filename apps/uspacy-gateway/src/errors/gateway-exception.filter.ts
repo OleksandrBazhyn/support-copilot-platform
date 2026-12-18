@@ -27,7 +27,12 @@ interface Translation {
 // can quote the request, and the request holds a link that is a secret.
 const translate = (exception: unknown): Translation => {
   if (exception instanceof InvalidAudioUrlError) {
-    return { status: 400, error: 'invalid_audio_url' };
+    // the message names the reason (host, scheme, credentials), never the link
+    return {
+      status: 400,
+      error: 'invalid_audio_url',
+      detail: exception.message,
+    };
   }
   if (exception instanceof UspacyUnavailableError) {
     return {

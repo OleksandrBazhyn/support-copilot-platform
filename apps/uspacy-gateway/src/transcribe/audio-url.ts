@@ -1,11 +1,16 @@
 /**
- * The messages are logged and sent to the consumer: they never contain the
- * link, which is a secret (it gives access to a recording).
+ * Why a link was refused. A closed list on purpose: the reason is logged and
+ * the message is never built from the link, so a later edit cannot slip a
+ * host or a signature into the log.
  */
+export type InvalidAudioUrlReason =
+  'not a URL' | 'not https' | 'has credentials' | 'host is not allowed';
+
+/** The message is logged and sent to the consumer: it never holds the link. */
 export class InvalidAudioUrlError extends Error {
   override readonly name = 'InvalidAudioUrlError';
 
-  constructor(reason: string) {
+  constructor(reason: InvalidAudioUrlReason) {
     super(`invalid audio url: ${reason}`);
   }
 }

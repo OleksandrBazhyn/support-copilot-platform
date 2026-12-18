@@ -133,6 +133,14 @@ describe('GatewayExceptionFilter', () => {
     expect(error).toHaveBeenCalledOnce();
   });
 
+  it('warns why a link was refused, without the link', () => {
+    run(new InvalidAudioUrlError('host is not allowed'));
+
+    expect(warn).toHaveBeenCalledWith(
+      'n8n: POST /transcribe -> invalid_audio_url (invalid audio url: host is not allowed)',
+    );
+  });
+
   it('warns about a failure of Uspacy, with the safe detail', () => {
     run(new UspacyUnavailableError('transcribe', 'status 503'));
 

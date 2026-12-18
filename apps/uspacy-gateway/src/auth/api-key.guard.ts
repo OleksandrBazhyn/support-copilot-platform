@@ -74,7 +74,8 @@ export class ApiKeyGuard implements CanActivate {
   }
 
   // no query string and no body are read: no key or audio link can reach the
-  // log, yet a stale consumer and a probe stay distinguishable
+  // log. The address tells who only inside the compose network, where each
+  // container has its own; a call from the host shows as the bridge address.
   private reject(request: Request, reason: string): never {
     this.logger.warn(
       `Request rejected (${reason}): ${requestLabel(request)} from ${request.ip}`,
