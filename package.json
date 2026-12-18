@@ -7,6 +7,12 @@
     "packages/*"
   ],
   "scripts": {
+    "build:deps": "npm run build -w @support-copilot/uspacy-client",
+    "prebuild": "npm run build:deps",
+    "prelint": "npm run build:deps",
+    "pretest": "npm run build:deps",
+    "pretest:e2e": "npm run build:deps",
+    "prestart:dev": "npm run build:deps",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "npm run test:e2e --workspaces --if-present",

@@ -1,10 +1,16 @@
 import { envSchema, validateEnv } from './env.validation.js';
 
 const token = 'x'.repeat(32);
+const uspacy = {
+  USPACY_DOMAIN: 'company.example.test',
+  USPACY_EMAIL: 'support@example.test',
+  USPACY_PASSWORD: 'fixture-password',
+};
 const required = {
   DB_PATH: './data/test.sqlite',
   WEBHOOK_TOKEN: token,
   OPERATOR_EXTENSIONS: '4550',
+  ...uspacy,
 };
 
 describe('validateEnv', () => {
@@ -52,6 +58,70 @@ describe('validateEnv', () => {
   it('throws an error that names the invalid variable', () => {
     expect(() => validateEnv({ ...required, DB_PATH: '' })).toThrow(/DB_PATH/);
   });
+
+  describe('Uspacy credentials', () => {
+    const withoutUspacy = {
+      DB_PATH: './data/test.sqlite',
+      WEBHOOK_TOKEN: token,
+      OPERATOR_EXTENSIONS: '4550',
+    };
+
+    it.each(['USPACY_DOMAIN', 'USPACY_EMAIL', 'USPACY_PASSWORD'])(
+      'requires %s while processing is on, and names it',
+      (name) => {
+        const env: Record<string, unknown> = { ...required };
+        delete env[name];
+
+        expect(() => validateEnv(env)).toThrow(new RegExp(name));
+        expect(() => validateEnv({ ...env, [name]: '' })).toThrow(
+          new RegExp(name),
+        );
+      },
+    );
+
+    it('does not ask for them while processing is off', () => {
+      const env = { ...withoutUspacy, PROCESSING_ENABLED: 'false' };
+
+      expect(validateEnv(env).USPACY_DOMAIN).toBeUndefined();
+    });
+
+    it('does not put the password into the error', () => {
+      expect(() =>
+        validateEnv({
+          ...required,
+          USPACY_DOMAIN: 'https://x',
+          USPACY_PASSWORD: 'p-1',
+        }),
+      ).toThrow(/USPACY_DOMAIN/);
+      try {
+        validateEnv({ ...required, USPACY_EMAIL: 'not an email' });
+      } catch (error) {
+        expect((error as Error).message).not.toContain('fixture-password');
+      }
+    });
+
+    it.each(['https://company.uspacy.ua', 'company.uspacy.ua/', 'company', ''])(
+      'rejects the domain %j',
+      (value) => {
+        expect(() =>
+          validateEnv({ ...required, USPACY_DOMAIN: value }),
+        ).toThrow(/USPACY_DOMAIN/);
+      },
+    );
+
+    it('accepts a host name', () => {
+      expect(
+        validateEnv({ ...required, USPACY_DOMAIN: 'company.uspacy.ua' })
+          .USPACY_DOMAIN,
+      ).toBe('company.uspacy.ua');
+    });
+
+    it('rejects a malformed email', () => {
+      expect(() =>
+        validateEnv({ ...required, USPACY_EMAIL: 'not an email' }),
+      ).toThrow(/USPACY_EMAIL/);
+    });
+  });
 });
 
 describe('envSchema', () => {
@@ -63,6 +133,7 @@ describe('envSchema', () => {
     WHISPER_URL: 'http://127.0.0.1:8000',
     WEBHOOK_TOKEN: token,
     OPERATOR_EXTENSIONS: '4550, 4551',
+    ...uspacy,
   };
 
   it('accepts a valid environment', () => {

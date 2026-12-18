@@ -48,6 +48,15 @@ describe('ProcessingService', () => {
     expect(callsService.complete).toHaveBeenCalledWith(call, 'Тестовий текст');
   });
 
+  it('stores an empty transcript: the call is transcribed all the same', async () => {
+    transcriber.transcribe.mockResolvedValue('');
+
+    await create().tick();
+
+    expect(callsService.complete).toHaveBeenCalledWith(call, '');
+    expect(callsService.retryLater).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['another host', { call: { link: 'https://example.com/demo' } }],
     ['no link', { call: {} }],

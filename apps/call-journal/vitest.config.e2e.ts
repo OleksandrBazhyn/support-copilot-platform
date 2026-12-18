@@ -12,6 +12,10 @@ export default defineConfig({
       NODE_ENV: 'test',
       WEBHOOK_TOKEN: 'x'.repeat(32),
       OPERATOR_EXTENSIONS: '4550',
+      // processing is on by default and needs these; `.test` never resolves
+      USPACY_DOMAIN: 'uspacy.example.test',
+      USPACY_EMAIL: 'support@example.test',
+      USPACY_PASSWORD: 'fixture-password',
     },
   },
 });
