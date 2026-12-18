@@ -18,6 +18,7 @@
     "test:e2e": "npm run test:e2e --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "start:dev": "npm run start:dev -w call-journal",
+    "start:dev:gateway": "npm run start:dev -w uspacy-gateway",
     "compose": "docker compose --env-file apps/call-journal/.env -f infra/docker-compose.yaml",
     "prepare": "husky"
   },
@@ -35,6 +36,11 @@
       "prettier --write",
       "oxlint --type-aware --fix --deny-warnings"
     ],
-    "apps/call-journal/**/*.json": "prettier --write"
+    "apps/call-journal/**/*.json": "prettier --write",
+    "apps/uspacy-gateway/**/*.ts": [
+      "prettier --write",
+      "oxlint --type-aware --fix --deny-warnings"
+    ],
+    "apps/uspacy-gateway/**/*.json": "prettier --write"
   }
 }
