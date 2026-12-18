@@ -1,11 +1,14 @@
 import {
   type ExecutionContext,
   Logger,
+  SetMetadata,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
 import type { Env } from '../config/env.validation.js';
 import { ApiKeyGuard, type AuthenticatedRequest } from './api-key.guard.js';
+import { IS_PUBLIC } from './public.decorator.js';
 
 const keys = {
   'call-journal': 'cj-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp',
@@ -16,10 +19,20 @@ const createGuard = () => {
   const config = {
     get: () => Object.entries(keys).map(([name, key]) => ({ name, key })),
   } as unknown as ConfigService<Env, true>;
-  return new ApiKeyGuard(config);
+  return new ApiKeyGuard(config, new Reflector());
 };
 
-const contextWith = (headers: Record<string, string>) => {
+// route handlers: what a controller method is to the guard
+const closedRoute = () => {};
+const openRoute = () => {};
+SetMetadata(IS_PUBLIC, true)(openRoute);
+
+class Controller {}
+
+const contextWith = (
+  headers: Record<string, string>,
+  handler: () => void = closedRoute,
+) => {
   const request = {
     method: 'POST',
     path: '/transcribe',
@@ -28,6 +41,8 @@ const contextWith = (headers: Record<string, string>) => {
   } as unknown as AuthenticatedRequest;
   const context = {
     switchToHttp: () => ({ getRequest: () => request }),
+    getHandler: () => handler,
+    getClass: () => Controller,
   } as unknown as ExecutionContext;
   return { context, request };
 };
@@ -84,6 +99,33 @@ describe('ApiKeyGuard', () => {
       expect(request.consumer).toBeUndefined();
     },
   );
+
+  it('lets a @Public() route in without a key, and records no consumer', () => {
+    const { context, request } = contextWith({}, openRoute);
+
+    expect(createGuard().canActivate(context)).toBe(true);
+    expect(request.consumer).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not open a whole controller marked @Public() on the class', () => {
+    @SetMetadata(IS_PUBLIC, true)
+    class OpenController {}
+    const context = contextWith({}).context;
+    (context as { getClass: () => unknown }).getClass = () => OpenController;
+
+    expect(() => createGuard().canActivate(context)).toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('still asks for a key on a route that is not marked', () => {
+    const { context } = contextWith({}, closedRoute);
+
+    expect(() => createGuard().canActivate(context)).toThrow(
+      UnauthorizedException,
+    );
+  });
 
   it('logs the reason and where the request came from', () => {
     const { context } = contextWith({});

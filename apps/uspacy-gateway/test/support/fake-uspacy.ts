@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 
 export const SIGN_IN = '/auth/v1/auth/sign_in';
 export const TRANSCRIBE = '/ai-backend/v1/transcribe/';
+export const HEALTH = '/crm/v1/field_types';
 
 export interface Received {
   method?: string;
@@ -29,6 +30,7 @@ const defaults = (): Record<string, Reply> => ({
       expireInSeconds: 3600,
     }),
   },
+  [HEALTH]: { status: 200, body: '[]' },
   [TRANSCRIBE]: {
     status: 200,
     body: JSON.stringify({ transcript: FIXTURE_TRANSCRIPT }),

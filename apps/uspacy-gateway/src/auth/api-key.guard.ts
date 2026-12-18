@@ -6,17 +6,19 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import type { Env } from '../config/env.validation.js';
 import { requestLabel } from '../http/request-label.js';
+import { IS_PUBLIC } from './public.decorator.js';
 
 export const API_KEY_HEADER = 'x-api-key';
 
 /**
  * `consumer` is the name, never the key. It is optional on purpose: a route
- * that is ever opened to everyone is not guarded, and its handler must not
- * assume the name is there.
+ * marked @Public() skips the guard, and its handler must not assume the name
+ * is there.
  */
 export type AuthenticatedRequest = Request & { consumer?: string };
 
@@ -29,7 +31,10 @@ export class ApiKeyGuard implements CanActivate {
   private readonly logger = new Logger(ApiKeyGuard.name);
   private readonly consumers: { name: string; digest: Buffer }[];
 
-  constructor(config: ConfigService<Env, true>) {
+  constructor(
+    config: ConfigService<Env, true>,
+    private readonly reflector: Reflector,
+  ) {
     // only digests stay in memory
     this.consumers = config
       .get('GATEWAY_KEYS', { infer: true })
@@ -37,6 +42,15 @@ export class ApiKeyGuard implements CanActivate {
   }
 
   canActivate(context: ExecutionContext): boolean {
+    // a route marked @Public() takes no key, and then has no consumer either.
+    // Only the handler is read: @Public() on a class would open every route
+    // added to it later.
+    const isPublic = this.reflector.get<boolean | undefined>(
+      IS_PUBLIC,
+      context.getHandler(),
+    );
+    if (isPublic) return true;
+
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const presented = request.header(API_KEY_HEADER);
 

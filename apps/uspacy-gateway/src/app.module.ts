@@ -4,6 +4,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.validation.js';
 import { GatewayExceptionFilter } from './errors/gateway-exception.filter.js';
+import { HealthModule } from './health/health.module.js';
 import { TranscribeModule } from './transcribe/transcribe.module.js';
 import { UspacyModule } from './uspacy/uspacy.module.js';
 
@@ -13,6 +14,7 @@ import { UspacyModule } from './uspacy/uspacy.module.js';
     AuthModule,
     UspacyModule,
     TranscribeModule,
+    HealthModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: GatewayExceptionFilter }],
 })
