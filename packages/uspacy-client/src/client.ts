@@ -1,26 +1,94 @@
 import type { z } from 'zod';
+import { refreshEndpoint, signInEndpoint } from './auth.js';
 import type { Endpoint } from './endpoint.js';
 import {
   UspacyAuthError,
   UspacyContractError,
   UspacyUnavailableError,
 } from './errors.js';
+import { MemoryTokenStore, type TokenStore } from './token-store.js';
+
+/** A token this close to its end is renewed before the request. */
+const REFRESH_MARGIN_MS = 60_000;
 
 export interface UspacyClientOptions {
   /** For example `https://company.uspacy.ua`. */
   baseUrl: string;
+  email: string;
+  password: string;
+  /** In memory by default. */
+  tokenStore?: TokenStore;
+  /** The clock; replaced in tests. */
+  now?: () => number;
 }
 
 export class UspacyClient {
   private readonly baseUrl: string;
+  private readonly credentials: { email: string; password: string };
+  private readonly tokenStore: TokenStore;
+  private readonly now: () => number;
 
   constructor(options: UspacyClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    this.credentials = { email: options.email, password: options.password };
+    this.tokenStore = options.tokenStore ?? new MemoryTokenStore();
+    this.now = options.now ?? Date.now;
   }
 
-  async call<B extends z.ZodType, R extends z.ZodType>(
+  call<B extends z.ZodType, R extends z.ZodType>(
     endpoint: Endpoint<B, R>,
     body: z.input<B>,
+  ): Promise<z.output<R>> {
+    return this.send(endpoint, body, () => this.validToken());
+  }
+
+  /** A live token: the stored one, a refreshed one, or a new sign-in. */
+  private async validToken(): Promise<string> {
+    const stored = await this.tokenStore.get();
+    if (stored && this.now() < stored.expiresAt - REFRESH_MARGIN_MS) {
+      return stored.token;
+    }
+    if (stored) {
+      try {
+        return await this.renew(
+          refreshEndpoint,
+          undefined,
+          stored.refreshToken,
+        );
+      } catch {
+        // the old token is dead or Uspacy hiccuped: sign in from scratch,
+        // which raises its own error if Uspacy really is unreachable
+      }
+    }
+    return this.renew(signInEndpoint, this.credentials);
+  }
+
+  private async renew<
+    B extends z.ZodType,
+    R extends typeof signInEndpoint.response,
+  >(
+    endpoint: Endpoint<B, R>,
+    body: z.input<B>,
+    bearer?: string,
+  ): Promise<string> {
+    const session = await this.send(
+      endpoint,
+      body,
+      bearer === undefined ? undefined : () => Promise.resolve(bearer),
+    );
+    await this.tokenStore.set({
+      token: session.jwt,
+      refreshToken: session.refreshToken,
+      expiresAt: this.now() + session.expireInSeconds * 1000,
+    });
+    return session.jwt;
+  }
+
+  /** One HTTP round trip: no token logic, only the status-to-error mapping. */
+  private async send<B extends z.ZodType, R extends z.ZodType>(
+    endpoint: Endpoint<B, R>,
+    body: z.input<B>,
+    bearer?: () => Promise<string>,
   ): Promise<z.output<R>> {
     const { name } = endpoint;
 
@@ -32,11 +100,18 @@ export class UspacyClient {
       );
     }
 
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+    };
+    if (bearer) {
+      headers.authorization = `Bearer ${await bearer()}`;
+    }
+
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}${endpoint.path}`, {
         method: endpoint.method,
-        headers: { 'content-type': 'application/json' },
+        headers,
         body:
           request.data === undefined ? undefined : JSON.stringify(request.data),
       });

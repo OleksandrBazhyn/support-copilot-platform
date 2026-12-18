@@ -5,3 +5,8 @@ export {
   UspacyContractError,
   UspacyUnavailableError,
 } from './errors.js';
+export {
+  MemoryTokenStore,
+  type StoredToken,
+  type TokenStore,
+} from './token-store.js';

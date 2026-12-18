@@ -8,6 +8,7 @@ import {
   UspacyContractError,
   UspacyUnavailableError,
 } from './errors.js';
+import { MemoryTokenStore, type TokenStore } from './token-store.js';
 
 const transcribe = defineEndpoint({
   name: 'transcribe',
@@ -17,26 +18,79 @@ const transcribe = defineEndpoint({
   response: z.object({ transcript: z.string(), seconds: z.number() }),
 });
 
+const SIGN_IN = '/auth/v1/auth/sign_in';
+const REFRESH = '/auth/v1/auth/refresh_token';
+const TRANSCRIBE = '/transcribe';
+
 const SECRET_URL = 'https://recordings.example/secret-recording.mp3';
 const SECRET_REPLY = 'secret-reply-value';
+const EMAIL = 'support@example.test';
+const PASSWORD = 'fixture-password';
+const HOUR = 3600;
 
-describe('UspacyClient.call', () => {
+interface Reply {
+  status: number;
+  body: string;
+}
+interface Received {
+  method?: string;
+  url?: string;
+  authorization?: string;
+  body: string;
+}
+
+// session(1) hands out `jwt-1` and `refresh-1`
+const session = (n: number, expireInSeconds = HOUR): Reply => ({
+  status: 200,
+  body: JSON.stringify({
+    jwt: `jwt-${n}`,
+    refreshToken: `refresh-${n}`,
+    expireInSeconds,
+  }),
+});
+
+describe('UspacyClient', () => {
   let server: Server;
   let baseUrl: string;
-  let reply: { status: number; body: string };
-  let received: { method?: string; url?: string; body: string };
+  let replies: Record<string, Reply>;
+  let requests: Received[];
+  let clock: number;
 
-  const client = () => new UspacyClient({ baseUrl });
-  const call = () => client().call(transcribe, { audio_url: SECRET_URL });
+  const client = (tokenStore?: TokenStore) =>
+    new UspacyClient({
+      baseUrl,
+      email: EMAIL,
+      password: PASSWORD,
+      tokenStore,
+      now: () => clock,
+    });
+  const call = (uspacy = client()) =>
+    uspacy.call(transcribe, { audio_url: SECRET_URL });
+  const to = (path: string) => requests.filter((r) => r.url === path);
 
   beforeEach(async () => {
-    reply = { status: 200, body: '{"transcript":"текст","seconds":3}' };
-    received = { body: '' };
+    clock = 1_000_000;
+    replies = {
+      [SIGN_IN]: session(1),
+      [REFRESH]: session(2),
+      [TRANSCRIBE]: {
+        status: 200,
+        body: '{"transcript":"текст","seconds":3}',
+      },
+    };
+    requests = [];
     server = createServer((request, response) => {
-      received = { method: request.method, url: request.url, body: '' };
+      const received: Received = {
+        method: request.method,
+        url: request.url,
+        authorization: request.headers.authorization,
+        body: '',
+      };
+      requests.push(received);
       request.setEncoding('utf8');
       request.on('data', (chunk: string) => (received.body += chunk));
       request.on('end', () => {
+        const reply = replies[request.url ?? ''] ?? { status: 404, body: '' };
         response.writeHead(reply.status).end(reply.body);
       });
     });
@@ -48,95 +102,231 @@ describe('UspacyClient.call', () => {
     server.close();
   });
 
-  it('sends the body and returns the parsed response', async () => {
-    await expect(call()).resolves.toEqual({ transcript: 'текст', seconds: 3 });
+  describe('call', () => {
+    it('sends the body and returns the parsed response', async () => {
+      await expect(call()).resolves.toEqual({
+        transcript: 'текст',
+        seconds: 3,
+      });
 
-    expect(received.method).toBe('POST');
-    expect(received.url).toBe('/transcribe');
-    expect(JSON.parse(received.body)).toEqual({ audio_url: SECRET_URL });
-  });
+      const sent = to(TRANSCRIBE)[0];
+      expect(sent.method).toBe('POST');
+      expect(JSON.parse(sent.body)).toEqual({ audio_url: SECRET_URL });
+    });
 
-  it('ignores a trailing slash in the base URL', async () => {
-    baseUrl += '/';
+    it('ignores a trailing slash in the base URL', async () => {
+      baseUrl += '/';
 
-    await expect(call()).resolves.toBeDefined();
-    expect(received.url).toBe('/transcribe');
-  });
+      await expect(call()).resolves.toBeDefined();
+      expect(to(TRANSCRIBE)).toHaveLength(1);
+    });
 
-  it.each([500, 502, 429])(
-    'maps %i to UspacyUnavailableError',
-    async (status) => {
-      reply = { status, body: SECRET_REPLY };
+    it.each([500, 502, 429])(
+      'maps %i to UspacyUnavailableError',
+      async (status) => {
+        replies[TRANSCRIBE] = { status, body: SECRET_REPLY };
+
+        await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+      },
+    );
+
+    it('maps a network failure to UspacyUnavailableError', async () => {
+      await new Promise((done) => server.close(done));
 
       await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
-    },
-  );
+    });
 
-  it('maps a network failure to UspacyUnavailableError', async () => {
-    await new Promise((done) => server.close(done));
+    it.each([401, 403])('maps %i to UspacyAuthError', async (status) => {
+      replies[TRANSCRIBE] = { status, body: SECRET_REPLY };
 
-    await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+      await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
+    });
+
+    it.each([400, 404, 422])(
+      'maps %i to UspacyContractError with the status',
+      async (status) => {
+        replies[TRANSCRIBE] = { status, body: SECRET_REPLY };
+
+        await expect(call()).rejects.toMatchObject({
+          name: 'UspacyContractError',
+          status,
+        });
+      },
+    );
+
+    it('reports the fields of a response that breaks the schema, not the values', async () => {
+      replies[TRANSCRIBE] = {
+        status: 200,
+        body: `{"transcript":"ok","seconds":"${SECRET_REPLY}"}`,
+      };
+
+      const error = await call().catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(UspacyContractError);
+      expect((error as Error).message).toContain('seconds');
+      expect((error as Error).message).not.toContain(SECRET_REPLY);
+    });
+
+    it('fails with UspacyContractError when the response is not JSON', async () => {
+      replies[TRANSCRIBE] = { status: 200, body: 'not json' };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyContractError);
+    });
+
+    it('rejects a body that breaks the schema without sending anything', async () => {
+      const bad = { audio_url: 42 } as unknown as { audio_url: string };
+
+      await expect(client().call(transcribe, bad)).rejects.toThrow(/audio_url/);
+      expect(requests).toHaveLength(0);
+    });
+
+    it('keeps the request body, the response and the secrets out of every error', async () => {
+      const failures = [
+        { status: 500, body: SECRET_REPLY },
+        { status: 401, body: SECRET_REPLY },
+        { status: 404, body: SECRET_REPLY },
+        { status: 200, body: `{"seconds":"${SECRET_REPLY}"}` },
+      ];
+
+      for (const failure of failures) {
+        replies[TRANSCRIBE] = failure;
+        const error = (await call().catch((e: unknown) => e)) as Error;
+        const text = `${error.name} ${error.message} ${error.stack}`;
+
+        expect(text).not.toContain(SECRET_URL);
+        expect(text).not.toContain(SECRET_REPLY);
+        expect(text).not.toContain('jwt-1');
+        expect(text).not.toContain('refresh-1');
+        expect(text).not.toContain(PASSWORD);
+      }
+    });
   });
 
-  it.each([401, 403])('maps %i to UspacyAuthError', async (status) => {
-    reply = { status, body: SECRET_REPLY };
+  describe('token', () => {
+    it('signs in on the first call and sends the token as Bearer', async () => {
+      await call();
 
-    await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
-  });
-
-  it.each([400, 404, 422])(
-    'maps %i to UspacyContractError with the status',
-    async (status) => {
-      reply = { status, body: SECRET_REPLY };
-
-      await expect(call()).rejects.toMatchObject({
-        name: 'UspacyContractError',
-        status,
+      expect(JSON.parse(to(SIGN_IN)[0].body)).toEqual({
+        email: EMAIL,
+        password: PASSWORD,
       });
-    },
-  );
+      expect(to(SIGN_IN)[0].authorization).toBeUndefined();
+      expect(to(TRANSCRIBE)[0].authorization).toBe('Bearer jwt-1');
+    });
 
-  it('reports the fields of a response that breaks the schema, not the values', async () => {
-    reply = {
-      status: 200,
-      body: `{"transcript":"ok","seconds":"${SECRET_REPLY}"}`,
-    };
+    it('reuses the token until it is close to its end', async () => {
+      const uspacy = client();
+      await call(uspacy);
 
-    const error = await call().catch((e: unknown) => e);
+      clock += (HOUR - 61) * 1000;
+      await call(uspacy);
 
-    expect(error).toBeInstanceOf(UspacyContractError);
-    expect((error as Error).message).toContain('seconds');
-    expect((error as Error).message).not.toContain(SECRET_REPLY);
-  });
+      expect(to(SIGN_IN)).toHaveLength(1);
+      expect(to(REFRESH)).toHaveLength(0);
+      expect(to(TRANSCRIBE)[1].authorization).toBe('Bearer jwt-1');
+    });
 
-  it('fails with UspacyContractError when the response is not JSON', async () => {
-    reply = { status: 200, body: 'not json' };
+    it('refreshes 60 seconds before the end, with the refresh token', async () => {
+      const uspacy = client();
+      await call(uspacy);
 
-    await expect(call()).rejects.toBeInstanceOf(UspacyContractError);
-  });
+      clock += (HOUR - 60) * 1000;
+      await call(uspacy);
 
-  it('rejects a body that breaks the schema without sending the request', async () => {
-    const bad = { audio_url: 42 } as unknown as { audio_url: string };
+      expect(to(SIGN_IN)).toHaveLength(1);
+      expect(to(REFRESH)).toHaveLength(1);
+      expect(to(REFRESH)[0].authorization).toBe('Bearer refresh-1');
+      expect(to(TRANSCRIBE)[1].authorization).toBe('Bearer jwt-2');
+    });
 
-    await expect(client().call(transcribe, bad)).rejects.toThrow(/audio_url/);
-    expect(received.method).toBeUndefined();
-  });
+    it('keeps the refreshed token for the next calls', async () => {
+      const uspacy = client();
+      await call(uspacy);
+      clock += HOUR * 1000;
+      await call(uspacy);
+      await call(uspacy);
 
-  it('keeps the request URL and the response out of every error', async () => {
-    const failures = [
-      { status: 500, body: SECRET_REPLY },
-      { status: 401, body: SECRET_REPLY },
-      { status: 404, body: SECRET_REPLY },
-      { status: 200, body: `{"seconds":"${SECRET_REPLY}"}` },
-    ];
+      expect(to(REFRESH)).toHaveLength(1);
+    });
 
-    for (const failure of failures) {
-      reply = failure;
-      const error = (await call().catch((e: unknown) => e)) as Error;
-      const text = `${error.name} ${error.message} ${error.stack}`;
+    it.each([401, 500])(
+      'signs in again when the refresh answers %i',
+      async (status) => {
+        replies[REFRESH] = { status, body: SECRET_REPLY };
+        const uspacy = client();
+        await call(uspacy);
+        replies[SIGN_IN] = session(3);
 
-      expect(text).not.toContain(SECRET_URL);
-      expect(text).not.toContain(SECRET_REPLY);
-    }
+        clock += HOUR * 1000;
+        await call(uspacy);
+
+        expect(to(REFRESH)).toHaveLength(1);
+        expect(to(SIGN_IN)).toHaveLength(2);
+        expect(to(TRANSCRIBE)[1].authorization).toBe('Bearer jwt-3');
+      },
+    );
+
+    it('signs in again when the refresh answers with a body that breaks the schema', async () => {
+      replies[REFRESH] = { status: 200, body: '{"jwt":"jwt-2"}' };
+      const uspacy = client();
+      await call(uspacy);
+      replies[SIGN_IN] = session(3);
+
+      clock += HOUR * 1000;
+      await call(uspacy);
+
+      expect(to(REFRESH)).toHaveLength(1);
+      expect(to(SIGN_IN)).toHaveLength(2);
+      expect(to(TRANSCRIBE)[1].authorization).toBe('Bearer jwt-3');
+    });
+
+    it('fails with UspacyAuthError when the sign-in is refused', async () => {
+      replies[SIGN_IN] = { status: 401, body: SECRET_REPLY };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyAuthError);
+      expect(to(TRANSCRIBE)).toHaveLength(0);
+    });
+
+    it('fails with UspacyUnavailableError when the sign-in is down', async () => {
+      replies[SIGN_IN] = { status: 503, body: '' };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+
+    it('does not keep a token from a failed sign-in', async () => {
+      replies[SIGN_IN] = { status: 503, body: '' };
+      const uspacy = client();
+      await call(uspacy).catch(() => undefined);
+      replies[SIGN_IN] = session(1);
+
+      await expect(call(uspacy)).resolves.toBeDefined();
+      expect(to(SIGN_IN)).toHaveLength(2);
+    });
+
+    it('uses a token that is already in the store', async () => {
+      const store = new MemoryTokenStore();
+      await store.set({
+        token: 'stored',
+        refreshToken: 'stored-refresh',
+        expiresAt: clock + HOUR * 1000,
+      });
+
+      await call(client(store));
+
+      expect(to(SIGN_IN)).toHaveLength(0);
+      expect(to(TRANSCRIBE)[0].authorization).toBe('Bearer stored');
+    });
+
+    it('writes the new token to the store', async () => {
+      const store = new MemoryTokenStore();
+
+      await call(client(store));
+
+      await expect(store.get()).resolves.toEqual({
+        token: 'jwt-1',
+        refreshToken: 'refresh-1',
+        expiresAt: clock + HOUR * 1000,
+      });
+    });
   });
 });
