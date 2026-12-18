@@ -13,9 +13,8 @@ export default defineConfig({
       WEBHOOK_TOKEN: 'x'.repeat(32),
       OPERATOR_EXTENSIONS: '4550',
       // processing is on by default and needs these; `.test` never resolves
-      USPACY_DOMAIN: 'uspacy.example.test',
-      USPACY_EMAIL: 'support@example.test',
-      USPACY_PASSWORD: 'fixture-password',
+      USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
+      USPACY_GATEWAY_KEY: 'k'.repeat(32),
     },
   },
 });

@@ -3,9 +3,6 @@ import { z } from 'zod';
 // an empty value counts as not set: .env.example has them empty
 const blankToUndefined = (value: unknown) => (value === '' ? undefined : value);
 
-// the host of the company's Uspacy, without https://
-const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
-
 export const envSchema = z.object({
   DB_PATH: z.string().min(1, { message: 'DB_PATH is required' }),
   // an unset value must mean the strictest mode; the DB schema does not depend
@@ -14,7 +11,7 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   // loopback only: the UI and /api must not be reachable from the LAN
   HOST: z.string().min(1).default('127.0.0.1'),
-  // not set: Whisper is off and Uspacy is the only transcriber (D-12)
+  // not set: Whisper is off and the gateway is the only transcriber (D-12)
   WHISPER_URL: z.preprocess(blankToUndefined, z.url().optional()),
   // only calls with one of these extensions are stored, e.g. "4550,4551"
   OPERATOR_EXTENSIONS: z
@@ -32,19 +29,28 @@ export const envSchema = z.object({
   BACKUP_KEEP: z.coerce.number().int().min(1).max(365).default(14),
   // false: calls are accepted and queued, but the worker leaves them pending
   PROCESSING_ENABLED: z.stringbool().default(true),
-  // needed while PROCESSING_ENABLED is true: see validateEnv
-  USPACY_DOMAIN: z.preprocess(
+  // the Uspacy gateway; both are needed while PROCESSING_ENABLED is true:
+  // see validateEnv
+  USPACY_GATEWAY_URL: z.preprocess(
     blankToUndefined,
     z
-      .string()
-      .regex(HOST, {
-        message:
-          'USPACY_DOMAIN must be a host name without https://, e.g. company.uspacy.ua',
+      .url({ protocol: /^https?$/ })
+      .refine((value) => !new URL(value).username && !new URL(value).password, {
+        message: 'USPACY_GATEWAY_URL must not hold a user name or password',
       })
       .optional(),
   ),
-  USPACY_EMAIL: z.preprocess(blankToUndefined, z.email().optional()),
-  USPACY_PASSWORD: z.preprocess(blankToUndefined, z.string().optional()),
+  // the consumer key from GATEWAY_KEYS of the gateway, without the name
+  USPACY_GATEWAY_KEY: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .min(32, { message: 'USPACY_GATEWAY_KEY must be at least 32 characters' })
+      .regex(/^[A-Za-z0-9_-]+$/, {
+        message: 'USPACY_GATEWAY_KEY may contain only A-Z, a-z, 0-9, _ and -',
+      })
+      .optional(),
+  ),
   WEBHOOK_TOKEN: z
     .string()
     .min(32, { message: 'WEBHOOK_TOKEN must be at least 32 characters' })
@@ -56,11 +62,7 @@ export const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
-const USPACY_REQUIRED = [
-  'USPACY_DOMAIN',
-  'USPACY_EMAIL',
-  'USPACY_PASSWORD',
-] as const;
+const GATEWAY_REQUIRED = ['USPACY_GATEWAY_URL', 'USPACY_GATEWAY_KEY'] as const;
 
 export const validateEnv = (env: Record<string, unknown>): Env => {
   const result = envSchema.safeParse(env);
@@ -68,10 +70,10 @@ export const validateEnv = (env: Record<string, unknown>): Env => {
     throw new Error(`Invalid environment variables: ${result.error.message}`);
   }
 
-  // the worker signs in to Uspacy; with processing off, calls only queue up
+  // the worker calls the gateway; with processing off, calls only queue up
   // and the app must still start without these
   if (result.data.PROCESSING_ENABLED) {
-    const missing = USPACY_REQUIRED.filter((name) => !result.data[name]);
+    const missing = GATEWAY_REQUIRED.filter((name) => !result.data[name]);
     if (missing.length) {
       throw new Error(
         `Invalid environment variables: ${missing.join(', ')} required while PROCESSING_ENABLED is true`,

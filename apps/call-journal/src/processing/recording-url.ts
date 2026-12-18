@@ -15,5 +15,10 @@ export function recordingUrl(link: unknown): string {
   if (url.protocol !== 'https:' || url.host !== ALLOWED_HOST) {
     throw new ProcessingError('recording link points to an unexpected host');
   }
+  // the gateway refuses such a link too; a refusal there would not be this
+  // call's fault and would make it wait forever
+  if (url.username || url.password) {
+    throw new ProcessingError('recording link must not hold credentials');
+  }
   return url.href;
 }

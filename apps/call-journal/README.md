@@ -1,8 +1,8 @@
 # call-journal
 
 Журнал дзвінків техпідтримки. UniTalk надсилає вебхук `CALL_END`, застосунок
-зберігає дзвінок у SQLite, а воркер у фоні розшифровує запис: через Uspacy,
-а коли той недоступний, через запасний Whisper (D-12).
+зберігає дзвінок у SQLite, а воркер у фоні розшифровує запис: через шлюз до Uspacy
+(`apps/uspacy-gateway`), а коли той недоступний, через запасний Whisper (D-12).
 
 - вимоги: [docs/requirements.md](docs/requirements.md)
 - що є в коді (може відставати): [docs/project.md](docs/project.md)
@@ -18,15 +18,17 @@ cp apps/call-journal/.env.example apps/call-journal/.env
 ```
 
 Заповніть `.env`: усі змінні описані коментарями в
-[.env.example](.env.example). Файл `.env` і папка `data/` не потрапляють у git.
+[.env.example](.env.example). Для обробки дзвінків потрібен ключ шлюзу
+(`USPACY_GATEWAY_KEY`): шлюз налаштовується в
+[../uspacy-gateway/README.md](../uspacy-gateway/README.md). Файл `.env` і папка `data/` не потрапляють у git.
 
 ## Щоденний запуск (без Whisper)
 
 ```bash
-npm run compose -- up -d --build call-journal cloudflared
+npm run compose -- up -d --build call-journal cloudflared uspacy-gateway
 ```
 
-Піднімаються лише ці два сервіси: `whisper` і `n8n` у списку немає, тож
+Піднімаються лише ці три сервіси: `whisper` і `n8n` у списку немає, тож
 не стартують. Міграції застосовуються самі при старті контейнера; якщо є що
 застосовувати, спершу робиться копія БД у `backups/` поруч із нею.
 
@@ -41,8 +43,9 @@ curl http://127.0.0.1:3000/health
 
 ## Із запасним Whisper
 
-Whisper розшифровує, **лише** коли Uspacy недоступний. Проблеми з паролем
-Uspacy або зламаний формат відповіді на нього не перемикають: дзвінок чекає.
+Whisper розшифровує, **лише** коли шлюз або Uspacy недоступні. Відхилений
+ключ шлюзу, помилка входу шлюзу в Uspacy або зламаний формат відповіді не
+перемикають: дзвінок чекає.
 Тому за замовчуванням Whisper вимкнений, а сервіс не запускається.
 
 1. У `.env` задайте `WHISPER_URL=http://whisper:8000`.

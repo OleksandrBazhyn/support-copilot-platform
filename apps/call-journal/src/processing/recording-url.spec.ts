@@ -30,6 +30,12 @@ describe('recordingUrl', () => {
     );
   });
 
+  it('rejects a link with a user name or password', () => {
+    expect(() => recordingUrl('https://user:pass@api.unitalk.cloud/a')).toThrow(
+      new ProcessingError('recording link must not hold credentials'),
+    );
+  });
+
   it('keeps the link out of the error text', () => {
     const link = 'https://example.com/secret-recording';
 

@@ -1,16 +1,15 @@
 import { envSchema, validateEnv } from './env.validation.js';
 
 const token = 'x'.repeat(32);
-const uspacy = {
-  USPACY_DOMAIN: 'company.example.test',
-  USPACY_EMAIL: 'support@example.test',
-  USPACY_PASSWORD: 'fixture-password',
+const gateway = {
+  USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
+  USPACY_GATEWAY_KEY: 'k'.repeat(32),
 };
 const required = {
   DB_PATH: './data/test.sqlite',
   WEBHOOK_TOKEN: token,
   OPERATOR_EXTENSIONS: '4550',
-  ...uspacy,
+  ...gateway,
 };
 
 describe('validateEnv', () => {
@@ -65,14 +64,14 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...required, DB_PATH: '' })).toThrow(/DB_PATH/);
   });
 
-  describe('Uspacy credentials', () => {
-    const withoutUspacy = {
+  describe('gateway settings', () => {
+    const withoutGateway = {
       DB_PATH: './data/test.sqlite',
       WEBHOOK_TOKEN: token,
       OPERATOR_EXTENSIONS: '4550',
     };
 
-    it.each(['USPACY_DOMAIN', 'USPACY_EMAIL', 'USPACY_PASSWORD'])(
+    it.each(['USPACY_GATEWAY_URL', 'USPACY_GATEWAY_KEY'])(
       'requires %s while processing is on, and names it',
       (name) => {
         const env: Record<string, unknown> = { ...required };
@@ -86,46 +85,52 @@ describe('validateEnv', () => {
     );
 
     it('does not ask for them while processing is off', () => {
-      const env = { ...withoutUspacy, PROCESSING_ENABLED: 'false' };
+      const env = { ...withoutGateway, PROCESSING_ENABLED: 'false' };
 
-      expect(validateEnv(env).USPACY_DOMAIN).toBeUndefined();
+      expect(validateEnv(env).USPACY_GATEWAY_URL).toBeUndefined();
     });
 
-    it('does not put the password into the error', () => {
+    it.each([
+      'uspacy-gateway:3001',
+      'ftp://uspacy-gateway',
+      'http://user:pass@uspacy-gateway:3001',
+    ])('rejects the address %j', (value) => {
       expect(() =>
-        validateEnv({
-          ...required,
-          USPACY_DOMAIN: 'https://x',
-          USPACY_PASSWORD: 'p-1',
-        }),
-      ).toThrow(/USPACY_DOMAIN/);
-      try {
-        validateEnv({ ...required, USPACY_EMAIL: 'not an email' });
-      } catch (error) {
-        expect((error as Error).message).not.toContain('fixture-password');
-      }
+        validateEnv({ ...required, USPACY_GATEWAY_URL: value }),
+      ).toThrow(/USPACY_GATEWAY_URL/);
     });
 
-    it.each(['https://company.uspacy.ua', 'company.uspacy.ua/', 'company', ''])(
-      'rejects the domain %j',
+    it.each(['http://127.0.0.1:3001', 'https://gateway.example.test/prefix'])(
+      'accepts the address %j',
       (value) => {
-        expect(() =>
-          validateEnv({ ...required, USPACY_DOMAIN: value }),
-        ).toThrow(/USPACY_DOMAIN/);
+        expect(
+          validateEnv({ ...required, USPACY_GATEWAY_URL: value })
+            .USPACY_GATEWAY_URL,
+        ).toBe(value);
       },
     );
 
-    it('accepts a host name', () => {
-      expect(
-        validateEnv({ ...required, USPACY_DOMAIN: 'company.uspacy.ua' })
-          .USPACY_DOMAIN,
-      ).toBe('company.uspacy.ua');
-    });
+    it.each(['short', `${'k'.repeat(31)}!`])(
+      'rejects the weak or malformed key %j',
+      (value) => {
+        expect(() =>
+          validateEnv({ ...required, USPACY_GATEWAY_KEY: value }),
+        ).toThrow(/USPACY_GATEWAY_KEY/);
+      },
+    );
 
-    it('rejects a malformed email', () => {
-      expect(() =>
-        validateEnv({ ...required, USPACY_EMAIL: 'not an email' }),
-      ).toThrow(/USPACY_EMAIL/);
+    it('does not put the key into the error', () => {
+      const key = `${'k'.repeat(31)}!`;
+
+      let message = '';
+      try {
+        validateEnv({ ...required, USPACY_GATEWAY_KEY: key });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toContain('USPACY_GATEWAY_KEY');
+      expect(message).not.toContain(key);
     });
   });
 });
@@ -139,7 +144,7 @@ describe('envSchema', () => {
     WHISPER_URL: 'http://127.0.0.1:8000',
     WEBHOOK_TOKEN: token,
     OPERATOR_EXTENSIONS: '4550, 4551',
-    ...uspacy,
+    ...gateway,
   };
 
   it('accepts a valid environment', () => {

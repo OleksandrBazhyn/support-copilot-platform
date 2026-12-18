@@ -21,6 +21,8 @@ services:
       PORT: 3000
       DB_PATH: /app/data/app.sqlite
       NODE_ENV: production
+      # the key (USPACY_GATEWAY_KEY) stays in .env
+      USPACY_GATEWAY_URL: http://uspacy-gateway:3001
     ports:
       # reachable from this machine only, not from the LAN
       - '127.0.0.1:3000:3000'
@@ -34,9 +36,8 @@ services:
         # the Cloudflare tunnel routes to http://app:3000
         aliases: [app]
 
-  # the only door to Uspacy (D-48): one session for everyone. Started by name,
-  # not by the daily command, until call-journal goes through it (TEL-3.3b):
-  #   npm run compose -- up -d --build uspacy-gateway
+  # the only door to Uspacy (D-48): one session for everyone. call-journal
+  # reaches it as http://uspacy-gateway:3001; the daily command starts both.
   uspacy-gateway:
     build:
       context: ..
