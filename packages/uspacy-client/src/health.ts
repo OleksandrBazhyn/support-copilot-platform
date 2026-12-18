@@ -13,8 +13,9 @@ export interface UspacyHealth {
   detail?: string;
 }
 
-// A static reference list, no ids: the cheapest GET that needs a token. Only
-// "it answered with JSON" matters here, so the body is not parsed.
+// A static reference list without ids, taken from the Python client; not yet
+// checked against the live API. Only "it answered with JSON" matters here, so
+// the body is not parsed.
 export const healthEndpoint = defineEndpoint({
   name: 'health',
   method: 'GET',

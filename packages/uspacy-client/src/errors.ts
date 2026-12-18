@@ -1,6 +1,7 @@
-// None of these errors carries a request or response body, a URL, or a
-// token: only the endpoint name, a status code and field paths, so they are
-// safe to log.
+// None of these errors carries a request or response body or a token in its
+// message: only the endpoint name, a status code and field paths, so they are
+// safe to log. The one exception is `cause` of a network failure: the error
+// from `fetch` may name the host and port.
 
 /** Network failure, 5xx, 429: Uspacy is not reachable right now. Retry later. */
 export class UspacyUnavailableError extends Error {

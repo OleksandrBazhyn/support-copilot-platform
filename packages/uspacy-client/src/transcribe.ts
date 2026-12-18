@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { defineEndpoint } from './endpoint.js';
 
-// Uspacy cuts a request whose headers have not come in about 5 minutes. The
-// limit is below that, so a slow transcription ends as our own
-// UspacyUnavailableError and not as an error from `fetch`. Measured: 33
-// minutes of talk took 104 s.
+// `fetch` gives up on a request whose response headers have not come in about
+// 5 minutes (D-5). The limit is below that, so a slow transcription ends as
+// our own UspacyUnavailableError and not as an error from `fetch`. Measured
+// in TEL-0.1: 33 minutes of talk took 1 min 44 s.
 export const TRANSCRIBE_TIMEOUT_MS = 4 * 60 * 1000;
 
 export const transcribeEndpoint = defineEndpoint({
