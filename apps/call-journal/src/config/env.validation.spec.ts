@@ -22,10 +22,16 @@ describe('validateEnv', () => {
       OPERATOR_EXTENSIONS: ['4550'],
       PORT: 8080,
       HOST: '127.0.0.1',
-      WHISPER_URL: 'http://whisper:8000',
       BACKUP_KEEP: 14,
       PROCESSING_ENABLED: true,
     });
+  });
+
+  it('leaves Whisper off when WHISPER_URL is not set or blank', () => {
+    expect(validateEnv(required).WHISPER_URL).toBeUndefined();
+    expect(
+      validateEnv({ ...required, WHISPER_URL: '' }).WHISPER_URL,
+    ).toBeUndefined();
   });
 
   it('defaults PORT to 3000', () => {

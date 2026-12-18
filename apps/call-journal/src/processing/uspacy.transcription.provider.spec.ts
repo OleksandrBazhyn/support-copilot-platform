@@ -9,6 +9,7 @@ import {
 } from '@support-copilot/uspacy-client';
 import {
   ProcessingError,
+  TranscriberAuthError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
 import { UspacyTranscriptionProvider } from './uspacy.transcription.provider.js';
@@ -61,6 +62,7 @@ describe('UspacyTranscriptionProvider', () => {
     const error = await fail(provider().transcribe(LINK));
 
     expect(error).toBeInstanceOf(TranscriberUnavailableError);
+    expect(error).not.toBeInstanceOf(TranscriberAuthError);
     expect(error.message).toBe('uspacy transcribe: status 502');
   });
 
@@ -69,6 +71,7 @@ describe('UspacyTranscriptionProvider', () => {
 
     const error = await fail(provider().transcribe(LINK));
 
+    expect(error).toBeInstanceOf(TranscriberAuthError);
     expect(error).toBeInstanceOf(TranscriberUnavailableError);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('USPACY_PASSWORD'),

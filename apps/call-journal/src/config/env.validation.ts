@@ -14,7 +14,8 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   // loopback only: the UI and /api must not be reachable from the LAN
   HOST: z.string().min(1).default('127.0.0.1'),
-  WHISPER_URL: z.url().default('http://whisper:8000'),
+  // not set: Whisper is off and Uspacy is the only transcriber (D-12)
+  WHISPER_URL: z.preprocess(blankToUndefined, z.url().optional()),
   // only calls with one of these extensions are stored, e.g. "4550,4551"
   OPERATOR_EXTENSIONS: z
     .string()

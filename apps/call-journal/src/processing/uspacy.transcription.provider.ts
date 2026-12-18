@@ -8,6 +8,7 @@ import {
 } from '@support-copilot/uspacy-client';
 import {
   ProcessingError,
+  TranscriberAuthError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
 import type { TranscriptionProvider } from './transcription.provider.js';
@@ -39,7 +40,7 @@ export class UspacyTranscriptionProvider implements TranscriptionProvider {
         this.logger.warn(
           'uspacy rejected the credentials: check USPACY_EMAIL and USPACY_PASSWORD',
         );
-        throw new TranscriberUnavailableError(error.message);
+        throw new TranscriberAuthError(error.message);
       }
       if (error instanceof UspacyContractError) {
         throw new ProcessingError(error.message);
