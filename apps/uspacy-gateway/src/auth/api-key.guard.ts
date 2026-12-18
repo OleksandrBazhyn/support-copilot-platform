@@ -9,10 +9,9 @@ import { ConfigService } from '@nestjs/config';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import type { Env } from '../config/env.validation.js';
+import { requestLabel } from '../http/request-label.js';
 
 export const API_KEY_HEADER = 'x-api-key';
-
-const MAX_LOGGED_PATH = 100;
 
 /**
  * `consumer` is the name, never the key. It is optional on purpose: a route
@@ -60,12 +59,11 @@ export class ApiKeyGuard implements CanActivate {
     return found;
   }
 
-  // `path` has no query string, and no body is read: no key or audio link
-  // can reach the log, yet a stale consumer and a probe stay distinguishable.
-  // The path comes from the caller, so its length is capped.
+  // no query string and no body are read: no key or audio link can reach the
+  // log, yet a stale consumer and a probe stay distinguishable
   private reject(request: Request, reason: string): never {
     this.logger.warn(
-      `Request rejected (${reason}): ${request.method} ${request.path.slice(0, MAX_LOGGED_PATH)} from ${request.ip}`,
+      `Request rejected (${reason}): ${requestLabel(request)} from ${request.ip}`,
     );
     throw new UnauthorizedException({ error: 'unauthorized' });
   }

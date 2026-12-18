@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 // a bare host name: no scheme, port or path. Used for the company's Uspacy and
-// for the audio hosts, which are compared with the URL's hostname.
+// for the audio hosts, which are compared with `URL.host`: a port never
+// matches, so none is allowed here either.
 const HOST_NAME =
   /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+(xn--[a-z0-9-]+|[a-z]{2,})$/i;
 
