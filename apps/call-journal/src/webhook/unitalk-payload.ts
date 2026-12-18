@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CallDirection } from '../calls/call.entity.js';
+import { CallDirection } from '../generated/prisma/client.js';
 import { parseKyivDate } from './parse-kyiv-date.js';
 
 export const unitalkEventSchema = z.object({ event: z.string() });
@@ -9,12 +9,13 @@ const id = z.union([z.string().min(1), z.number().int()]).transform(String);
 // the minimum needed to store a call at all
 export const callIdSchema = z.object({ call: z.object({ id }) });
 
-// who took part; loose on purpose, it runs before the payload is validated
+// who took part; loose on purpose, it runs before the payload is validated,
+// so a missing field must not reject a call that has an id (invariant 1)
 export const participantsSchema = z.object({
   call: z.object({
-    direction: z.unknown(),
-    from: z.unknown(),
-    to: z.unknown(),
+    direction: z.unknown().optional(),
+    from: z.unknown().optional(),
+    to: z.unknown().optional(),
   }),
 });
 

@@ -1,10 +1,14 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { z } from 'zod';
-import { CallDirection, ProcStatus } from '../calls/call.entity.js';
 import { CallsService, type NewCall } from '../calls/calls.service.js';
 import { normalizePhone } from '../calls/normalize-phone.js';
 import type { Env } from '../config/env.validation.js';
+import {
+  CallDirection,
+  type Prisma,
+  ProcStatus,
+} from '../generated/prisma/client.js';
 import {
   callEndSchema,
   callIdSchema,
@@ -69,16 +73,16 @@ export class WebhookService {
 
   // Our call that has an id is always stored: UniTalk may never send it again.
   private toCall(unitalkCallId: string, body: unknown): NewCall {
-    const rawPayload = body as Record<string, unknown>;
+    const rawPayload = body as Prisma.InputJsonObject;
     const failed = (reason: string): NewCall => ({
       unitalkCallId,
       rawPayload,
-      // placeholders, the real values stay in raw_payload
-      startedAt: new Date(),
-      phone: '',
+      // unreadable fields stay empty, the real values are in raw_payload
+      startedAt: null,
+      phone: null,
       direction: null,
       operator: null,
-      durationSec: 0,
+      durationSec: null,
       procStatus: ProcStatus.FAILED,
       error: `invalid payload: ${reason}`,
     });

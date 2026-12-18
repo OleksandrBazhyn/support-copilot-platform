@@ -8,6 +8,8 @@ services:
       dockerfile: apps/call-journal/Dockerfile
     restart: unless-stopped
     init: true
+    # time to copy the database on shutdown before Docker kills the process
+    stop_grace_period: 30s
     env_file: ../apps/call-journal/.env
     # these override .env inside the container
     environment:
@@ -20,7 +22,10 @@ services:
       # reachable from this machine only, not from the LAN
       - '127.0.0.1:3000:3000'
     volumes:
-      - sqlite-data:/app/data
+      # DB_DIR (a folder on this machine, relative to this file, set in .env)
+      # makes the database a plain file you can open and back up; without it
+      # a named volume is used, so a fresh clone works anywhere. `z`: SELinux.
+      - ${DB_DIR:-sqlite-data}:/app/data:z
     networks:
       default:
         # the Cloudflare tunnel routes to http://app:3000

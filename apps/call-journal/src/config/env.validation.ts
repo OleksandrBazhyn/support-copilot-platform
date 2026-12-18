@@ -20,6 +20,11 @@ export const envSchema = z.object({
         }),
       ),
     ),
+  // how many database copies of each kind (on shutdown, before a migration)
+  // are kept in `backups/` next to the database file
+  BACKUP_KEEP: z.coerce.number().int().min(1).max(365).default(14),
+  // false: calls are accepted and queued, but the worker leaves them pending
+  PROCESSING_ENABLED: z.stringbool().default(true),
   WEBHOOK_TOKEN: z
     .string()
     .min(32, { message: 'WEBHOOK_TOKEN must be at least 32 characters' })

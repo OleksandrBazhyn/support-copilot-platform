@@ -1,7 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
-import type { Call } from '../calls/call.entity.js';
 import type { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
+import type { Call } from '../generated/prisma/client.js';
 import {
   ProcessingError,
   TranscriberUnavailableError,
@@ -28,7 +28,9 @@ describe('ProcessingService', () => {
   const create = () =>
     new ProcessingService(
       callsService as unknown as CallsService,
-      { get: () => ['4550'] } as unknown as ConfigService<Env, true>,
+      {
+        get: (key: string) => (key === 'PROCESSING_ENABLED' ? true : ['4550']),
+      } as unknown as ConfigService<Env, true>,
       recordings as unknown as RecordingDownloader,
       transcriber,
     );
@@ -84,6 +86,23 @@ describe('ProcessingService', () => {
       call,
       error instanceof ProcessingError ? 'recording is empty' : 'TypeError',
     );
+  });
+
+  it('leaves calls queued while processing is switched off', async () => {
+    const off = new ProcessingService(
+      callsService as unknown as CallsService,
+      {
+        get: (key: string) => (key === 'PROCESSING_ENABLED' ? false : ['4550']),
+      } as unknown as ConfigService<Env, true>,
+      recordings as unknown as RecordingDownloader,
+      transcriber,
+    );
+
+    await off.tick();
+
+    expect(callsService.releaseStale).not.toHaveBeenCalled();
+    expect(callsService.claimNext).not.toHaveBeenCalled();
+    expect(recordings.download).not.toHaveBeenCalled();
   });
 
   it('does not start a second run while one is in progress', async () => {

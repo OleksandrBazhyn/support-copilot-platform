@@ -1,11 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
-import { Repository } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
-import { Call, ProcStatus } from './../src/calls/call.entity.js';
+import { ProcStatus } from './../src/generated/prisma/client.js';
+import { PrismaService } from './../src/prisma/prisma.service.js';
+import {
+  createTestDatabase,
+  type TestDatabase,
+} from './support/test-database.js';
 
 // anonymized fixture only
 const callEnd = {
@@ -23,20 +26,25 @@ const callEnd = {
 
 describe('Webhook (e2e)', () => {
   let app: INestApplication<App>;
-  let calls: Repository<Call>;
+  let db: TestDatabase;
 
   beforeEach(async () => {
+    // a file database with the real schema instead of the app's own
+    db = await createTestDatabase();
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(PrismaService)
+      .useValue(db.prisma)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();
-    calls = app.get(getRepositoryToken(Call));
   });
 
   afterEach(async () => {
     await app.close();
+    await db.cleanup();
   });
 
   const send = (body: object, query = '') =>
@@ -50,13 +58,13 @@ describe('Webhook (e2e)', () => {
       .send(callEnd)
       .expect(404);
 
-    await expect(calls.count()).resolves.toBe(0);
+    await expect(db.prisma.call.count()).resolves.toBe(0);
   });
 
   it('queues a finished call', async () => {
     await send(callEnd).expect(200);
 
-    await expect(calls.find()).resolves.toMatchObject([
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       {
         unitalkCallId: '1000000001',
         phone: '380000000001',
@@ -70,18 +78,49 @@ describe('Webhook (e2e)', () => {
     ]);
   });
 
+  it('stamps the time the call was received, apart from its own time', async () => {
+    const before = Date.now();
+    await send(callEnd).expect(200);
+    const after = Date.now();
+
+    const [call] = await db.prisma.call.findMany();
+
+    expect(call?.receivedAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(call?.receivedAt.getTime()).toBeLessThanOrEqual(after);
+  });
+
+  it('keeps unreadable fields empty instead of placeholders (D-19)', async () => {
+    await send({ ...callEnd, call: { ...callEnd.call, date: 'x' } }).expect(
+      200,
+    );
+
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
+      {
+        unitalkCallId: '1000000001',
+        procStatus: ProcStatus.FAILED,
+        error: 'invalid payload: call.date',
+        direction: null,
+        startedAt: null,
+        phone: null,
+        operator: null,
+        durationSec: null,
+        rawPayload: { call: { date: 'x' } },
+      },
+    ]);
+  });
+
   it('answers 200 to a repeated webhook without a duplicate (FR-2)', async () => {
     await send(callEnd).expect(200);
     await send(callEnd).expect(200);
 
-    await expect(calls.count()).resolves.toBe(1);
+    await expect(db.prisma.call.count()).resolves.toBe(1);
   });
 
   it('ignores a TEST event and the CHECK request', async () => {
     await send({ ...callEnd, event: 'TEST' }).expect(200);
     await send(callEnd, '?event=CHECK').expect(200);
 
-    await expect(calls.count()).resolves.toBe(0);
+    await expect(db.prisma.call.count()).resolves.toBe(0);
   });
 
   it.each([
@@ -90,7 +129,7 @@ describe('Webhook (e2e)', () => {
   ])('responds 400 to a payload with %s', async (_case, body) => {
     await send(body).expect(400);
 
-    await expect(calls.count()).resolves.toBe(0);
+    await expect(db.prisma.call.count()).resolves.toBe(0);
   });
 
   it.each([
@@ -107,8 +146,22 @@ describe('Webhook (e2e)', () => {
       200,
     );
 
-    await expect(calls.find()).resolves.toMatchObject([
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       { unitalkCallId: '1000000001', procStatus: ProcStatus.FAILED },
+    ]);
+  });
+
+  it('keeps a call that has only an id as failed (invariant 1)', async () => {
+    await send({ event: 'CALL_END', call: { id: 1000000001 } }).expect(200);
+
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
+      {
+        unitalkCallId: '1000000001',
+        procStatus: ProcStatus.FAILED,
+        direction: null,
+        phone: null,
+        startedAt: null,
+      },
     ]);
   });
 
@@ -123,7 +176,7 @@ describe('Webhook (e2e)', () => {
       },
     }).expect(200);
 
-    await expect(calls.find()).resolves.toMatchObject([
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       {
         phone: '380000000002',
         direction: 'OUT',
@@ -141,7 +194,7 @@ describe('Webhook (e2e)', () => {
       200,
     );
 
-    await expect(calls.count()).resolves.toBe(0);
+    await expect(db.prisma.call.count()).resolves.toBe(0);
   });
 
   it.each([
@@ -152,7 +205,7 @@ describe('Webhook (e2e)', () => {
       200,
     );
 
-    await expect(calls.find()).resolves.toMatchObject([
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       { procStatus: ProcStatus.FAILED },
     ]);
   });
@@ -163,7 +216,9 @@ describe('Webhook (e2e)', () => {
       call: { ...callEnd.call, to: ['1205', '4550'] },
     }).expect(200);
 
-    await expect(calls.find()).resolves.toMatchObject([{ operator: '4550' }]);
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
+      { operator: '4550' },
+    ]);
   });
 
   it('skips a call between colleagues', async () => {
@@ -171,7 +226,7 @@ describe('Webhook (e2e)', () => {
       200,
     );
 
-    await expect(calls.find()).resolves.toMatchObject([
+    await expect(db.prisma.call.findMany()).resolves.toMatchObject([
       { procStatus: ProcStatus.SKIPPED, error: 'internal call' },
     ]);
   });

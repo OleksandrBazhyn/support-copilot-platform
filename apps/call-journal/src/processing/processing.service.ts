@@ -1,9 +1,9 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
-import { Call } from '../calls/call.entity.js';
 import { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
+import type { Call } from '../generated/prisma/client.js';
 import {
   ProcessingError,
   TranscriberUnavailableError,
@@ -22,7 +22,7 @@ const reasonOf = (error: unknown): string => {
 };
 
 @Injectable()
-export class ProcessingService {
+export class ProcessingService implements OnModuleInit {
   private readonly logger = new Logger(ProcessingService.name);
   private running = false;
 
@@ -34,11 +34,22 @@ export class ProcessingService {
     private readonly transcriber: TranscriptionProvider,
   ) {}
 
+  onModuleInit(): void {
+    if (!this.enabled()) {
+      this.logger.warn('processing is off (PROCESSING_ENABLED=false)');
+    }
+  }
+
+  private enabled(): boolean {
+    return this.config.get('PROCESSING_ENABLED', { infer: true });
+  }
+
   // @Interval does not wait for the previous run, hence the flag: calls are
   // processed one at a time
   @Interval(10_000)
   async tick(): Promise<void> {
-    if (this.running) return;
+    // calls stay queued: nothing is claimed, downloaded or transcribed
+    if (!this.enabled() || this.running) return;
     this.running = true;
     try {
       const released = await this.callsService.releaseStale();
@@ -70,7 +81,7 @@ export class ProcessingService {
       const text = await this.transcriber.transcribe(audio);
       // step 4 (LLM) will continue from here
       await this.callsService.complete(call, text);
-      this.logger.log(`${id}: done`);
+      this.logger.log(`${id}: transcribed`);
     } catch (error) {
       const reason = reasonOf(error);
       this.logger.warn(`${id}: ${reason}`);
