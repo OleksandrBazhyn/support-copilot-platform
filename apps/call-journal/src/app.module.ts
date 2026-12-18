@@ -9,6 +9,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ProcessingModule } from './processing/processing.module.js';
 import { BackupModule } from './backup/backup.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { HealthModule } from './health/health.module.js';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ProcessingModule,
     PrismaModule,
     BackupModule,
+    HealthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
