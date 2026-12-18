@@ -258,8 +258,8 @@ describe('UspacyClient', () => {
       ).rejects.toBeInstanceOf(UspacyContractError);
     });
 
-    it('waits 4 minutes, under the ~5 minutes `fetch` gives for headers', () => {
-      expect(TRANSCRIBE_TIMEOUT_MS).toBe(240_000);
+    it('waits just under the 300 s `fetch` gives for headers', () => {
+      expect(TRANSCRIBE_TIMEOUT_MS).toBe(295_000);
       expect(transcribeEndpoint.timeoutMs).toBe(TRANSCRIBE_TIMEOUT_MS);
     });
 
