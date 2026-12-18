@@ -273,6 +273,113 @@ describe('UspacyClient', () => {
     });
   });
 
+  describe('health', () => {
+    const FIELD_TYPES = '/crm/v1/field_types';
+    const okReply = { status: 200, body: '{"data":[]}' };
+
+    beforeEach(() => {
+      replies[FIELD_TYPES] = okReply;
+    });
+
+    it('is ok when Uspacy answers an authorized request', async () => {
+      await expect(client().health()).resolves.toEqual({ status: 'ok' });
+
+      expect(to(FIELD_TYPES)[0].method).toBe('GET');
+      expect(to(FIELD_TYPES)[0].authorization).toBe('Bearer jwt-1');
+    });
+
+    it('asks Uspacy every time, even with a live token', async () => {
+      const uspacy = client();
+      await uspacy.health();
+      await uspacy.health();
+
+      expect(to(FIELD_TYPES)).toHaveLength(2);
+      expect(to(SIGN_IN)).toHaveLength(1);
+    });
+
+    it.each([500, 503, 429])('is unavailable on %i', async (status) => {
+      replies[FIELD_TYPES] = { status, body: '' };
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'unavailable',
+      });
+    });
+
+    it('is unavailable when nothing listens', async () => {
+      await new Promise((done) => server.close(done));
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'unavailable',
+      });
+    });
+
+    it('is unavailable when the sign-in is down', async () => {
+      replies[SIGN_IN] = { status: 503, body: '' };
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'unavailable',
+      });
+    });
+
+    it('is unavailable when the answer is not JSON', async () => {
+      replies[FIELD_TYPES] = { status: 200, body: 'not json' };
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'unavailable',
+      });
+    });
+
+    it('is auth_failed when the sign-in is refused', async () => {
+      replies[SIGN_IN] = { status: 401, body: '' };
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'auth_failed',
+      });
+    });
+
+    it('is auth_failed when a renewed token is refused too', async () => {
+      replies[FIELD_TYPES] = { status: 401, body: '' };
+
+      await expect(client().health()).resolves.toMatchObject({
+        status: 'auth_failed',
+      });
+      expect(to(FIELD_TYPES)).toHaveLength(2);
+    });
+
+    it('does not throw when the token store breaks', async () => {
+      const broken: TokenStore = {
+        get: () => Promise.reject(new Error(`store broke: ${PASSWORD}`)),
+        set: () => Promise.resolve(),
+      };
+
+      const result = await client(broken).health();
+
+      expect(result).toEqual({
+        status: 'unavailable',
+        detail: 'unexpected error',
+      });
+    });
+
+    it('never puts a token, the password or a response body in the result', async () => {
+      const results = [
+        await client().health(),
+        await (async () => {
+          replies[FIELD_TYPES] = { status: 401, body: SECRET_REPLY };
+          return client().health();
+        })(),
+        await (async () => {
+          replies[FIELD_TYPES] = { status: 500, body: SECRET_REPLY };
+          return client().health();
+        })(),
+      ];
+
+      const text = JSON.stringify(results);
+      for (const secret of ['jwt-', 'refresh-', PASSWORD, SECRET_REPLY]) {
+        expect(text).not.toContain(secret);
+      }
+    });
+  });
+
   describe('timeout', () => {
     const slowReply = (extra: Partial<Reply>): Reply => ({
       status: 200,

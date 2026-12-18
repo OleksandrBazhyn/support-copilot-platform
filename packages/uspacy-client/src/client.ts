@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { refreshEndpoint, signInEndpoint } from './auth.js';
+import { healthEndpoint, type UspacyHealth } from './health.js';
 import type { Endpoint } from './endpoint.js';
 import {
   UspacyAuthError,
@@ -68,6 +69,29 @@ export class UspacyClient {
       if (!rejected || first.token === undefined) throw error;
     }
     return this.send(endpoint, body, () => this.validToken(first.token));
+  }
+
+  /**
+   * Is Uspacy usable right now? Makes a real authorized request (a cached
+   * token proves nothing) and never throws.
+   */
+  async health(): Promise<UspacyHealth> {
+    try {
+      await this.call(healthEndpoint, undefined);
+      return { status: 'ok' };
+    } catch (error) {
+      if (error instanceof UspacyAuthError) {
+        return { status: 'auth_failed', detail: error.message };
+      }
+      if (
+        error instanceof UspacyUnavailableError ||
+        error instanceof UspacyContractError
+      ) {
+        return { status: 'unavailable', detail: error.message };
+      }
+      // not ours (a broken token store, say): its text could hold anything
+      return { status: 'unavailable', detail: 'unexpected error' };
+    }
   }
 
   /**

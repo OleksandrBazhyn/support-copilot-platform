@@ -11,3 +11,4 @@ export {
   type TokenStore,
 } from './token-store.js';
 export { transcribeEndpoint, TRANSCRIBE_TIMEOUT_MS } from './transcribe.js';
+export type { UspacyHealth } from './health.js';
