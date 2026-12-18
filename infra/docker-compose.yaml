@@ -34,7 +34,11 @@ services:
         # the Cloudflare tunnel routes to http://app:3000
         aliases: [app]
 
-  # speech to text for the app only: no published ports
+  # speech to text for the app only: no published ports.
+  # The spare transcriber (D-12): the daily command does not start it, and the
+  # app turns to it only while Uspacy is unavailable. To use it, set
+  # WHISPER_URL=http://whisper:8000 in .env, start this service and recreate
+  # call-journal (apps/call-journal/README.md).
   whisper:
     build: ../apps/call-journal/whisper
     restart: unless-stopped
