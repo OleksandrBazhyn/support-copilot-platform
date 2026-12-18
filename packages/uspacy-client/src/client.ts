@@ -12,6 +12,7 @@ import {
   type StoredToken,
   type TokenStore,
 } from './token-store.js';
+import { sendHttp, type HttpResponse } from './transport.js';
 
 /** A token this close to its end is renewed before the request. */
 const REFRESH_MARGIN_MS = 60_000;
@@ -181,9 +182,9 @@ export class UspacyClient {
     const timedOut = () =>
       new UspacyUnavailableError(name, `timed out after ${timeoutMs} ms`);
 
-    let response: Response;
+    let response: HttpResponse;
     try {
-      response = await fetch(`${this.baseUrl}${endpoint.path}`, {
+      response = await sendHttp(new URL(`${this.baseUrl}${endpoint.path}`), {
         method: endpoint.method,
         headers,
         body:
@@ -196,20 +197,16 @@ export class UspacyClient {
         : new UspacyUnavailableError(name, 'request failed', { cause });
     }
 
-    if (!response.ok) {
-      // the body is never read (it may hold data), only released
-      await response.body?.cancel();
+    // the body of a failed answer is read, but never looked at: it may hold data
+    if (response.status < 200 || response.status >= 300) {
       throw errorForStatus(name, response.status);
     }
 
     let json: unknown;
     try {
-      json = await response.json();
+      json = JSON.parse(response.body);
     } catch {
-      // the same signal also cuts a body that never finishes
-      throw signal.aborted
-        ? timedOut()
-        : new UspacyContractError(name, 'response is not JSON');
+      throw new UspacyContractError(name, 'response is not JSON');
     }
 
     const result = endpoint.response.safeParse(json);

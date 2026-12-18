@@ -36,6 +36,8 @@ interface Reply {
   delayMs?: number;
   /** Send the headers at once, and wait with the body only. */
   delayBodyOnly?: boolean;
+  /** Promise more bytes than are sent, then drop the connection. */
+  cutShort?: boolean;
 }
 interface Received {
   method?: string;
@@ -103,7 +105,13 @@ describe('UspacyClient', () => {
           typeof rule === 'function'
             ? rule(received)
             : (rule ?? { status: 404, body: '' });
-        if (reply.delayBodyOnly) {
+        if (reply.cutShort) {
+          response.writeHead(reply.status, {
+            'content-length': reply.body.length + 100,
+          });
+          response.write(reply.body);
+          setTimeout(() => response.destroy(), reply.delayMs);
+        } else if (reply.delayBodyOnly) {
           response.writeHead(reply.status).flushHeaders();
           setTimeout(() => response.end(reply.body), reply.delayMs);
         } else {
@@ -187,6 +195,41 @@ describe('UspacyClient', () => {
       expect((error as Error).message).not.toContain(SECRET_REPLY);
     });
 
+    it('treats a redirect as a broken contract and does not follow it', async () => {
+      replies[TRANSCRIBE] = { status: 302, body: '' };
+
+      await expect(call()).rejects.toMatchObject({
+        name: 'UspacyContractError',
+        status: 302,
+      });
+    });
+
+    it('turns an unsupported protocol into UspacyUnavailableError', async () => {
+      baseUrl = 'ftp://127.0.0.1';
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+
+    it('turns a response cut short into UspacyUnavailableError', async () => {
+      replies[TRANSCRIBE] = {
+        status: 200,
+        body: '{"transcript":',
+        delayMs: 10,
+        cutShort: true,
+      };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+
+    it('refuses a response that is far too large', async () => {
+      replies[TRANSCRIBE] = {
+        status: 200,
+        body: `{"transcript":"${'x'.repeat(11 * 1024 * 1024)}","seconds":1}`,
+      };
+
+      await expect(call()).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+
     it('fails with UspacyContractError when the response is not JSON', async () => {
       replies[TRANSCRIBE] = { status: 200, body: 'not json' };
 
@@ -258,8 +301,8 @@ describe('UspacyClient', () => {
       ).rejects.toBeInstanceOf(UspacyContractError);
     });
 
-    it('waits just under the 300 s `fetch` gives for headers', () => {
-      expect(TRANSCRIBE_TIMEOUT_MS).toBe(295_000);
+    it('waits 12 minutes, well past the 300 s that `fetch` would allow', () => {
+      expect(TRANSCRIBE_TIMEOUT_MS).toBe(720_000);
       expect(transcribeEndpoint.timeoutMs).toBe(TRANSCRIBE_TIMEOUT_MS);
     });
 

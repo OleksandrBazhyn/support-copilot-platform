@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { defineEndpoint } from './endpoint.js';
 
-// `fetch` gives up on a request whose response headers have not come in 300 s
-// (measured: 300.8 s, UND_ERR_HEADERS_TIMEOUT, D-5), and a limit above that
-// would never fire. This one is 5 s below, so a slow transcription ends as
-// our own UspacyUnavailableError and not as an error from `fetch`. Measured in
-// TEL-0.1: 33 minutes of talk took 1 min 44 s.
-export const TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000 - 5_000;
+// Uspacy answers only when the whole recording is transcribed. TEL-0.1: 33
+// minutes of talk took 1 min 44 s, about 3.1 s per minute; a two-hour call is
+// therefore about 6.3 minutes (extrapolated, not measured). 12 minutes covers
+// about 3.8 hours, more than the 50 MiB the app accepts for a recording. The
+// client does not use `fetch`, which would cut this at 300 s (D-5).
+export const TRANSCRIBE_TIMEOUT_MS = 12 * 60 * 1000;
 
 export const transcribeEndpoint = defineEndpoint({
   name: 'transcribe',
