@@ -10,6 +10,7 @@ import { ProcessingModule } from './processing/processing.module.js';
 import { BackupModule } from './backup/backup.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { HealthModule } from './health/health.module.js';
+import { TicketsModule } from './tickets/tickets.module.js';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { HealthModule } from './health/health.module.js';
     PrismaModule,
     BackupModule,
     HealthModule,
+    TicketsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
