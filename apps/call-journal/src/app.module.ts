@@ -7,6 +7,7 @@ import { CallsModule } from './calls/calls.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ProcessingModule } from './processing/processing.module.js';
+import { BackupModule } from './backup/backup.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
 @Module({
@@ -17,6 +18,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
     ScheduleModule.forRoot(),
     ProcessingModule,
     PrismaModule,
+    BackupModule,
   ],
   controllers: [AppController],
   providers: [AppService],

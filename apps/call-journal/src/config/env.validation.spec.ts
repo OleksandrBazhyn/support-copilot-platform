@@ -17,6 +17,8 @@ describe('validateEnv', () => {
       PORT: 8080,
       HOST: '127.0.0.1',
       WHISPER_URL: 'http://whisper:8000',
+      BACKUP_KEEP: 14,
+      PROCESSING_ENABLED: true,
     });
   });
 
@@ -26,6 +28,25 @@ describe('validateEnv', () => {
 
   it('defaults NODE_ENV to production', () => {
     expect(validateEnv(required).NODE_ENV).toBe('production');
+  });
+
+  it('keeps 14 database copies unless told otherwise', () => {
+    expect(validateEnv(required).BACKUP_KEEP).toBe(14);
+    expect(validateEnv({ ...required, BACKUP_KEEP: '3' }).BACKUP_KEEP).toBe(3);
+  });
+
+  it.each(['0', '-1', '1.5', 'many'])('rejects BACKUP_KEEP=%s', (value) => {
+    expect(() => validateEnv({ ...required, BACKUP_KEEP: value })).toThrow(
+      /BACKUP_KEEP/,
+    );
+  });
+
+  it('processes calls unless PROCESSING_ENABLED is false', () => {
+    expect(validateEnv(required).PROCESSING_ENABLED).toBe(true);
+    expect(
+      validateEnv({ ...required, PROCESSING_ENABLED: 'false' })
+        .PROCESSING_ENABLED,
+    ).toBe(false);
   });
 
   it('throws an error that names the invalid variable', () => {
@@ -48,6 +69,8 @@ describe('envSchema', () => {
     expect(envSchema.parse(valid)).toEqual({
       ...valid,
       OPERATOR_EXTENSIONS: ['4550', '4551'],
+      BACKUP_KEEP: 14,
+      PROCESSING_ENABLED: true,
     });
   });
 

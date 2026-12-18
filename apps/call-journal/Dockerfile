@@ -40,5 +40,7 @@ RUN mkdir data && chown node:node data
 # no update check on start
 ENV CHECKPOINT_DISABLE=1
 USER node
-# a failed migration stops the start, the app never sees a half-migrated DB
-CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
+# 1. copy the DB if there are migrations to apply, 2. migrate, 3. start. A
+# failure at any step stops the start: no migration without a copy to go back
+# to, and the app never sees a half-migrated DB.
+CMD ["sh", "-c", "node dist/backup/backup-cli.js && ./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
