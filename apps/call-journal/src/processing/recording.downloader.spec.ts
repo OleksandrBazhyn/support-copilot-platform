@@ -10,17 +10,14 @@ describe('RecordingDownloader', () => {
     fetchMock.mockReset();
   });
 
-  it.each([
-    undefined,
-    'not a url',
-    'http://api.unitalk.cloud/a',
-    'https://example.com/a',
-    'https://api.unitalk.cloud.example.com/a',
-    'https://api.unitalk.cloud:8443/a',
-  ])('never requests %s', async (link) => {
-    await expect(downloader.download(link)).rejects.toThrow();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+  // the full list of refused links is in recording-url.spec.ts
+  it.each([undefined, 'https://example.com/a'])(
+    'never requests %s',
+    async (link) => {
+      await expect(downloader.download(link)).rejects.toThrow();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns the audio and refuses redirects', async () => {
     fetchMock.mockResolvedValue(new Response('audio'));
