@@ -1,10 +1,11 @@
 import type { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.validation.js';
+import { OpenAiLlmProvider } from './openai.llm.provider.js';
 import {
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
-import { createTranscriber } from './processing.module.js';
+import { createLlm, createTranscriber } from './processing.module.js';
 import type { RecordingDownloader } from './recording.downloader.js';
 
 // the wiring only: each provider has its own spec
@@ -58,4 +59,33 @@ describe('createTranscriber', () => {
       'gateway is not configured',
     );
   });
+});
+
+describe('createLlm', () => {
+  const build = (settings: Partial<Env>) =>
+    createLlm({
+      get: (name: keyof Env) => settings[name],
+    } as unknown as ConfigService<Env, true>);
+
+  it('builds the OpenAI adapter from the key and the model', () => {
+    expect(
+      build({
+        OPENAI_API_KEY: 'sk-fixture-key',
+        OPENAI_MODEL: 'fixture-model',
+      }),
+    ).toBeInstanceOf(OpenAiLlmProvider);
+  });
+
+  it.each([
+    [{}],
+    [{ OPENAI_API_KEY: 'sk-fixture-key' }],
+    [{ OPENAI_MODEL: 'fixture-model' }],
+  ])(
+    'is built without both settings (processing off): %j',
+    async (settings) => {
+      await expect(build(settings).writeNote('fixture')).rejects.toThrow(
+        'llm is not configured',
+      );
+    },
+  );
 });

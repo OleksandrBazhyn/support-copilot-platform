@@ -5,11 +5,16 @@ const gateway = {
   USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
   USPACY_GATEWAY_KEY: 'k'.repeat(32),
 };
+const llm = {
+  OPENAI_API_KEY: 'sk-fixture-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp',
+  OPENAI_MODEL: 'fixture-model',
+};
 const required = {
   DB_PATH: './data/test.sqlite',
   WEBHOOK_TOKEN: token,
   OPERATOR_EXTENSIONS: '4550',
   ...gateway,
+  ...llm,
 };
 
 describe('validateEnv', () => {
@@ -135,6 +140,66 @@ describe('validateEnv', () => {
   });
 });
 
+describe('validateEnv, LLM settings', () => {
+  it.each(['OPENAI_API_KEY', 'OPENAI_MODEL'])(
+    'requires %s while processing is on, and names it',
+    (name) => {
+      const env: Record<string, unknown> = { ...required };
+      delete env[name];
+
+      expect(() => validateEnv(env)).toThrow(new RegExp(name));
+      expect(() => validateEnv({ ...env, [name]: '' })).toThrow(
+        new RegExp(name),
+      );
+    },
+  );
+
+  it('does not ask for them while processing is off', () => {
+    const env = {
+      DB_PATH: './data/test.sqlite',
+      WEBHOOK_TOKEN: token,
+      OPERATOR_EXTENSIONS: '4550',
+      PROCESSING_ENABLED: 'false',
+      OPENAI_API_KEY: '',
+      OPENAI_MODEL: '',
+    };
+
+    const parsed = validateEnv(env);
+
+    expect(parsed.OPENAI_API_KEY).toBeUndefined();
+    expect(parsed.OPENAI_MODEL).toBeUndefined();
+  });
+
+  it.each(['sk-key with space', 'sk-key\n', 'sk-ключ'])(
+    'rejects the malformed key %j',
+    (value) => {
+      expect(() => validateEnv({ ...required, OPENAI_API_KEY: value })).toThrow(
+        /OPENAI_API_KEY/,
+      );
+    },
+  );
+
+  it.each(['two words', 'model\n'])('rejects the model %j', (value) => {
+    expect(() => validateEnv({ ...required, OPENAI_MODEL: value })).toThrow(
+      /OPENAI_MODEL/,
+    );
+  });
+
+  it('does not put the key into the error', () => {
+    const key = 'sk-secret key';
+
+    let message = '';
+    try {
+      validateEnv({ ...required, OPENAI_API_KEY: key });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    expect(message).toContain('OPENAI_API_KEY');
+    expect(message).not.toContain(key);
+  });
+});
+
 describe('envSchema', () => {
   const valid = {
     DB_PATH: './data/test.sqlite',
@@ -145,6 +210,7 @@ describe('envSchema', () => {
     WEBHOOK_TOKEN: token,
     OPERATOR_EXTENSIONS: '4550, 4551',
     ...gateway,
+    ...llm,
   };
 
   it('accepts a valid environment', () => {

@@ -15,6 +15,9 @@ export default defineConfig({
       // processing is on by default and needs these; `.test` never resolves
       USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
       USPACY_GATEWAY_KEY: 'k'.repeat(32),
+      // fixtures: nothing calls the LLM in e2e tests
+      OPENAI_API_KEY: 'sk-fixture-key',
+      OPENAI_MODEL: 'fixture-model',
     },
   },
 });

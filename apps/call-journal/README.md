@@ -20,7 +20,8 @@ cp apps/call-journal/.env.example apps/call-journal/.env
 Заповніть `.env`: усі змінні описані коментарями в
 [.env.example](.env.example). Для обробки дзвінків потрібен ключ шлюзу
 (`USPACY_GATEWAY_KEY`): шлюз налаштовується в
-[../uspacy-gateway/README.md](../uspacy-gateway/README.md). Файл `.env` і папка `data/` не потрапляють у git.
+[../uspacy-gateway/README.md](../uspacy-gateway/README.md). Для нотаток потрібні
+`OPENAI_API_KEY` і `OPENAI_MODEL`. Файл `.env` і папка `data/` не потрапляють у git.
 
 ## Щоденний запуск (без Whisper)
 

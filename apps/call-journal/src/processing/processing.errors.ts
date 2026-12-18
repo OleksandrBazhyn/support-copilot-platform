@@ -8,3 +8,12 @@ export class TranscriberUnavailableError extends ProcessingError {}
 // unavailable transcriber (the call waits), but another transcriber would not
 // help, so the fallback chain does not switch on it
 export class TranscriberAuthError extends TranscriberUnavailableError {}
+
+// the LLM cannot be reached or is overloaded (network, timeout, 5xx, 429): the
+// call waits without using an attempt. A class of its own, not the
+// transcriber's: the two providers fail independently
+export class LlmUnavailableError extends ProcessingError {}
+
+// the LLM rejected our key: to the queue still "unavailable" (the call waits,
+// D-11), but told apart so that the log can say what to fix
+export class LlmAuthError extends LlmUnavailableError {}

@@ -4,6 +4,8 @@ import { CallsModule } from '../calls/calls.module.js';
 import type { Env } from '../config/env.validation.js';
 import { FallbackTranscriptionProvider } from './fallback.transcription.provider.js';
 import { GatewayTranscriptionProvider } from './gateway.transcription.provider.js';
+import { LLM_PROVIDER, type LlmProvider } from './llm.provider.js';
+import { OpenAiLlmProvider } from './openai.llm.provider.js';
 import { ProcessingError } from './processing.errors.js';
 import { ProcessingService } from './processing.service.js';
 import { RecordingDownloader } from './recording.downloader.js';
@@ -35,6 +37,19 @@ export const createTranscriber = (
   );
 };
 
+// likewise for the LLM: only with processing off can the key or the model be
+// unset (validateEnv)
+const noLlm: LlmProvider = {
+  writeNote: () => Promise.reject(new ProcessingError('llm is not configured')),
+};
+
+// replacing OpenAI is a new class and this one line (D-51)
+export const createLlm = (config: ConfigService<Env, true>): LlmProvider => {
+  const key = config.get('OPENAI_API_KEY', { infer: true });
+  const model = config.get('OPENAI_MODEL', { infer: true });
+  return key && model ? new OpenAiLlmProvider({ key, model }) : noLlm;
+};
+
 @Module({
   imports: [CallsModule],
   providers: [
@@ -44,6 +59,11 @@ export const createTranscriber = (
       provide: TRANSCRIPTION_PROVIDER,
       inject: [ConfigService, RecordingDownloader],
       useFactory: createTranscriber,
+    },
+    {
+      provide: LLM_PROVIDER,
+      inject: [ConfigService],
+      useFactory: createLlm,
     },
   ],
 })
