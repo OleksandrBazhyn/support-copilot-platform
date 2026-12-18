@@ -7,6 +7,7 @@ import {
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
+import { RecordingDownloader } from './recording.downloader.js';
 import type { TranscriptionProvider } from './transcription.provider.js';
 
 // on this CPU transcription takes about as long as the call itself
@@ -16,10 +17,18 @@ const responseSchema = z.object({ text: z.string() });
 
 @Injectable()
 export class WhisperTranscriptionProvider implements TranscriptionProvider {
-  constructor(private readonly config: ConfigService<Env, true>) {}
+  constructor(
+    private readonly config: ConfigService<Env, true>,
+    private readonly recordings: RecordingDownloader,
+  ) {}
+
+  // Whisper takes the audio itself, unlike Uspacy, which fetches the link
+  async transcribe(recordingUrl: string): Promise<string> {
+    return this.send(await this.recordings.download(recordingUrl));
+  }
 
   // node:http, not fetch: fetch gives up after 5 minutes without headers
-  transcribe(audio: Buffer): Promise<string> {
+  private send(audio: Buffer): Promise<string> {
     const url = new URL(
       '/transcribe',
       this.config.get('WHISPER_URL', { infer: true }),

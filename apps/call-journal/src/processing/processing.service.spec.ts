@@ -7,7 +7,6 @@ import {
   TranscriberUnavailableError,
 } from './processing.errors.js';
 import { ProcessingService } from './processing.service.js';
-import type { RecordingDownloader } from './recording.downloader.js';
 
 describe('ProcessingService', () => {
   const call = {
@@ -23,7 +22,6 @@ describe('ProcessingService', () => {
     postpone: vi.fn(),
     retryLater: vi.fn(),
   };
-  const recordings = { download: vi.fn() };
   const transcriber = { transcribe: vi.fn() };
   const create = () =>
     new ProcessingService(
@@ -31,7 +29,6 @@ describe('ProcessingService', () => {
       {
         get: (key: string) => (key === 'PROCESSING_ENABLED' ? true : ['4550']),
       } as unknown as ConfigService<Env, true>,
-      recordings as unknown as RecordingDownloader,
       transcriber,
     );
 
@@ -39,17 +36,30 @@ describe('ProcessingService', () => {
     vi.resetAllMocks();
     callsService.releaseStale.mockResolvedValue(0);
     callsService.claimNext.mockResolvedValue(call);
-    recordings.download.mockResolvedValue(Buffer.from('audio'));
     transcriber.transcribe.mockResolvedValue('Тестовий текст');
   });
 
-  it('downloads, transcribes and stores the text', async () => {
+  it('passes the recording link to the provider and stores the text', async () => {
     await create().tick();
 
-    expect(recordings.download).toHaveBeenCalledWith(
+    expect(transcriber.transcribe).toHaveBeenCalledWith(
       'https://api.unitalk.cloud/demo',
     );
     expect(callsService.complete).toHaveBeenCalledWith(call, 'Тестовий текст');
+  });
+
+  it.each([
+    ['another host', { call: { link: 'https://example.com/demo' } }],
+    ['no link', { call: {} }],
+  ])('does not call the provider with a link of %s', async (_case, payload) => {
+    callsService.claimNext.mockResolvedValue(
+      Object.assign({}, call, { rawPayload: payload }),
+    );
+
+    await create().tick();
+
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
+    expect(callsService.retryLater).toHaveBeenCalledTimes(1);
   });
 
   it('skips a call without a conversation', async () => {
@@ -60,10 +70,10 @@ describe('ProcessingService', () => {
     await create().tick();
 
     expect(callsService.skip).toHaveBeenCalled();
-    expect(recordings.download).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
   });
 
-  it('does not count an attempt while whisper is unavailable', async () => {
+  it('does not count an attempt while the transcriber is unavailable', async () => {
     transcriber.transcribe.mockRejectedValue(
       new TranscriberUnavailableError('whisper unavailable'),
     );
@@ -78,7 +88,7 @@ describe('ProcessingService', () => {
     ['our own error', new ProcessingError('recording is empty')],
     ['a foreign error', new TypeError('may quote personal data')],
   ])('retries later after %s', async (_case, error) => {
-    recordings.download.mockRejectedValue(error);
+    transcriber.transcribe.mockRejectedValue(error);
 
     await create().tick();
 
@@ -94,7 +104,6 @@ describe('ProcessingService', () => {
       {
         get: (key: string) => (key === 'PROCESSING_ENABLED' ? false : ['4550']),
       } as unknown as ConfigService<Env, true>,
-      recordings as unknown as RecordingDownloader,
       transcriber,
     );
 
@@ -102,7 +111,7 @@ describe('ProcessingService', () => {
 
     expect(callsService.releaseStale).not.toHaveBeenCalled();
     expect(callsService.claimNext).not.toHaveBeenCalled();
-    expect(recordings.download).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
   });
 
   it('does not start a second run while one is in progress', async () => {

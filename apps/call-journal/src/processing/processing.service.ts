@@ -8,7 +8,7 @@ import {
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
-import { RecordingDownloader } from './recording.downloader.js';
+import { recordingUrl } from './recording-url.js';
 import {
   TRANSCRIPTION_PROVIDER,
   type TranscriptionProvider,
@@ -29,7 +29,6 @@ export class ProcessingService implements OnModuleInit {
   constructor(
     private readonly callsService: CallsService,
     private readonly config: ConfigService<Env, true>,
-    private readonly recordings: RecordingDownloader,
     @Inject(TRANSCRIPTION_PROVIDER)
     private readonly transcriber: TranscriptionProvider,
   ) {}
@@ -77,8 +76,9 @@ export class ProcessingService implements OnModuleInit {
       this.logger.log(`${id}: transcribing`);
       const { link } =
         (call.rawPayload as { call?: { link?: unknown } }).call ?? {};
-      const audio = await this.recordings.download(link);
-      const text = await this.transcriber.transcribe(audio);
+      // checked here, before any provider: a provider may pass the link on to
+      // another service that would download it
+      const text = await this.transcriber.transcribe(recordingUrl(link));
       // step 4 (LLM) will continue from here
       await this.callsService.complete(call, text);
       this.logger.log(`${id}: transcribed`);
