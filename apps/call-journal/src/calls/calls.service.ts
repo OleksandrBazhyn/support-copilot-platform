@@ -4,6 +4,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { type Call, Prisma, ProcStatus } from '../generated/prisma/client.js';
+import type { CallNote } from '../processing/llm.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export type NewCall = Pick<
@@ -88,6 +89,39 @@ export class CallsService {
     return count === 1 ? { ...call, ...claim } : null;
   }
 
+  // takes the oldest due transcribed call, transcribed → summarizing, with its
+  // transcript; null when there is none. No operator filter: the call passed
+  // it already (invariant 5). `text` is null only if the row is missing, which
+  // `complete` makes impossible: the caller treats it as a failed attempt.
+  async claimTranscribed(
+    now = new Date(),
+  ): Promise<{ call: Call; text: string | null } | null> {
+    const waiting = { procStatus: ProcStatus.TRANSCRIBED };
+    const found = await this.prisma.call.findFirst({
+      where: {
+        ...waiting,
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      include: { transcript: true },
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
+    });
+    if (!found) return null;
+
+    const { transcript, ...call } = found;
+    const claim = {
+      procStatus: ProcStatus.SUMMARIZING,
+      processingStartedAt: now,
+    };
+    // conditional on `transcribed`: whoever claimed it between the two queries wins
+    const { count } = await this.prisma.call.updateMany({
+      where: { id: call.id, ...waiting },
+      data: claim,
+    });
+    return count === 1
+      ? { call: { ...call, ...claim }, text: transcript?.text ?? null }
+      : null;
+  }
+
   // Calls left in `transcribing` or `summarizing` by a crash or a restart
   // (FR-9). It counts as an attempt, so a recording that crashes the worker is
   // not retried forever.
@@ -148,6 +182,29 @@ export class CallsService {
         create: { callId: call.id, text },
         update: { text },
       });
+    });
+  }
+
+  // The note and the status change together or not at all (invariant 6). The
+  // ticket of TEL-5.5 will be written in the same transaction.
+  // false: a late result of an attempt that was already released, nothing written
+  async finish(call: Call, note: CallNote, now = new Date()): Promise<boolean> {
+    // inside the callback use `tx`, never `this.prisma`
+    return this.prisma.$transaction(async (tx) => {
+      return this.transition(
+        call,
+        {
+          procStatus: ProcStatus.DONE,
+          hasContent: note.has_content,
+          callSummary: note.call_summary,
+          isTechnical: note.is_technical,
+          error: null,
+          processedAt: now,
+          processingStartedAt: null,
+          nextAttemptAt: null,
+        },
+        tx,
+      );
     });
   }
 
