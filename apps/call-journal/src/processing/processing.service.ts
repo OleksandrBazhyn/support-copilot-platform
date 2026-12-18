@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Interval } from '@nestjs/schedule';
 import { CallsService } from '../calls/calls.service.js';
@@ -22,7 +22,7 @@ const reasonOf = (error: unknown): string => {
 };
 
 @Injectable()
-export class ProcessingService {
+export class ProcessingService implements OnModuleInit {
   private readonly logger = new Logger(ProcessingService.name);
   private running = false;
 
@@ -34,11 +34,22 @@ export class ProcessingService {
     private readonly transcriber: TranscriptionProvider,
   ) {}
 
+  onModuleInit(): void {
+    if (!this.enabled()) {
+      this.logger.warn('processing is off (PROCESSING_ENABLED=false)');
+    }
+  }
+
+  private enabled(): boolean {
+    return this.config.get('PROCESSING_ENABLED', { infer: true });
+  }
+
   // @Interval does not wait for the previous run, hence the flag: calls are
   // processed one at a time
   @Interval(10_000)
   async tick(): Promise<void> {
-    if (this.running) return;
+    // calls stay queued: nothing is claimed, downloaded or transcribed
+    if (!this.enabled() || this.running) return;
     this.running = true;
     try {
       const released = await this.callsService.releaseStale();
