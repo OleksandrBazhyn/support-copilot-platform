@@ -15,6 +15,8 @@ import {
 /** A token this close to its end is renewed before the request. */
 const REFRESH_MARGIN_MS = 60_000;
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+
 export interface UspacyClientOptions {
   /** For example `https://company.uspacy.ua`. */
   baseUrl: string;
@@ -22,6 +24,8 @@ export interface UspacyClientOptions {
   password: string;
   /** In memory by default. */
   tokenStore?: TokenStore;
+  /** For endpoints without their own `timeoutMs`. */
+  timeoutMs?: number;
   /** The clock; replaced in tests. */
   now?: () => number;
 }
@@ -31,6 +35,7 @@ export class UspacyClient {
   private readonly credentials: { email: string; password: string };
   private readonly tokenStore: TokenStore;
   private readonly now: () => number;
+  private readonly timeoutMs: number;
   /** The renewal in flight: concurrent calls wait for it instead of starting their own. */
   private renewing: Promise<string> | undefined;
 
@@ -39,6 +44,7 @@ export class UspacyClient {
     this.credentials = { email: options.email, password: options.password };
     this.tokenStore = options.tokenStore ?? new MemoryTokenStore();
     this.now = options.now ?? Date.now;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   async call<B extends z.ZodType, R extends z.ZodType>(
@@ -146,6 +152,11 @@ export class UspacyClient {
       headers.authorization = `Bearer ${await bearer()}`;
     }
 
+    const timeoutMs = endpoint.timeoutMs ?? this.timeoutMs;
+    const signal = AbortSignal.timeout(timeoutMs);
+    const timedOut = () =>
+      new UspacyUnavailableError(name, `timed out after ${timeoutMs} ms`);
+
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}${endpoint.path}`, {
@@ -153,9 +164,12 @@ export class UspacyClient {
         headers,
         body:
           request.data === undefined ? undefined : JSON.stringify(request.data),
+        signal,
       });
     } catch (cause) {
-      throw new UspacyUnavailableError(name, 'request failed', { cause });
+      throw signal.aborted
+        ? timedOut()
+        : new UspacyUnavailableError(name, 'request failed', { cause });
     }
 
     if (!response.ok) {
@@ -168,7 +182,10 @@ export class UspacyClient {
     try {
       json = await response.json();
     } catch {
-      throw new UspacyContractError(name, 'response is not JSON');
+      // the same signal also cuts a body that never finishes
+      throw signal.aborted
+        ? timedOut()
+        : new UspacyContractError(name, 'response is not JSON');
     }
 
     const result = endpoint.response.safeParse(json);

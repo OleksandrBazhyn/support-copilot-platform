@@ -8,6 +8,8 @@ export interface Endpoint<B extends z.ZodType, R extends z.ZodType> {
   /** For an endpoint without a body use `z.undefined()`. */
   body: B;
   response: R;
+  /** The whole round trip; the client's default when absent. */
+  timeoutMs?: number;
 }
 
 /** Does nothing at runtime; it lets TypeScript infer both schemas. */

@@ -10,3 +10,4 @@ export {
   type StoredToken,
   type TokenStore,
 } from './token-store.js';
+export { transcribeEndpoint, TRANSCRIBE_TIMEOUT_MS } from './transcribe.js';

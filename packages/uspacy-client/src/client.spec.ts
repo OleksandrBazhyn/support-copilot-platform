@@ -9,6 +9,7 @@ import {
   UspacyUnavailableError,
 } from './errors.js';
 import { MemoryTokenStore, type TokenStore } from './token-store.js';
+import { TRANSCRIBE_TIMEOUT_MS, transcribeEndpoint } from './transcribe.js';
 
 const transcribe = defineEndpoint({
   name: 'transcribe',
@@ -31,6 +32,10 @@ const HOUR = 3600;
 interface Reply {
   status: number;
   body: string;
+  /** Wait before answering. */
+  delayMs?: number;
+  /** Send the headers at once, and wait with the body only. */
+  delayBodyOnly?: boolean;
 }
 interface Received {
   method?: string;
@@ -58,12 +63,13 @@ describe('UspacyClient', () => {
   let requests: Received[];
   let clock: number;
 
-  const client = (tokenStore?: TokenStore) =>
+  const client = (tokenStore?: TokenStore, timeoutMs?: number) =>
     new UspacyClient({
       baseUrl,
       email: EMAIL,
       password: PASSWORD,
       tokenStore,
+      timeoutMs,
       now: () => clock,
     });
   const call = (uspacy = client()) =>
@@ -97,7 +103,15 @@ describe('UspacyClient', () => {
           typeof rule === 'function'
             ? rule(received)
             : (rule ?? { status: 404, body: '' });
-        response.writeHead(reply.status).end(reply.body);
+        if (reply.delayBodyOnly) {
+          response.writeHead(reply.status).flushHeaders();
+          setTimeout(() => response.end(reply.body), reply.delayMs);
+        } else {
+          setTimeout(
+            () => response.writeHead(reply.status).end(reply.body),
+            reply.delayMs ?? 0,
+          );
+        }
       });
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -205,6 +219,105 @@ describe('UspacyClient', () => {
         expect(text).not.toContain('refresh-1');
         expect(text).not.toContain(PASSWORD);
       }
+    });
+  });
+
+  describe('transcribeEndpoint', () => {
+    const PATH = '/ai-backend/v1/transcribe/';
+    const HTML = '<p><b>Алло</b>, фікстура.</p> <p>Другий рядок.</p>';
+
+    it('posts the recording URL and returns the text untouched', async () => {
+      replies[PATH] = {
+        status: 200,
+        body: JSON.stringify({ transcript: HTML }),
+      };
+
+      await expect(
+        client().call(transcribeEndpoint, { audio_url: SECRET_URL }),
+      ).resolves.toEqual({ transcript: HTML });
+
+      const sent = to(PATH)[0];
+      expect(sent.method).toBe('POST');
+      expect(sent.authorization).toBe('Bearer jwt-1');
+      expect(JSON.parse(sent.body)).toEqual({ audio_url: SECRET_URL });
+    });
+
+    it('keeps an empty transcript', async () => {
+      replies[PATH] = { status: 200, body: '{"transcript":""}' };
+
+      await expect(
+        client().call(transcribeEndpoint, { audio_url: SECRET_URL }),
+      ).resolves.toEqual({ transcript: '' });
+    });
+
+    it('fails with UspacyContractError when the transcript is missing', async () => {
+      replies[PATH] = { status: 200, body: '{"text":"x"}' };
+
+      await expect(
+        client().call(transcribeEndpoint, { audio_url: SECRET_URL }),
+      ).rejects.toBeInstanceOf(UspacyContractError);
+    });
+
+    it('waits 4 minutes, under the ~5 minutes Uspacy gives for headers', () => {
+      expect(TRANSCRIBE_TIMEOUT_MS).toBe(240_000);
+      expect(transcribeEndpoint.timeoutMs).toBe(TRANSCRIBE_TIMEOUT_MS);
+    });
+
+    it('ends a slow transcription with UspacyUnavailableError', async () => {
+      replies[PATH] = { status: 200, body: '{"transcript":"x"}', delayMs: 300 };
+      const slow = { ...transcribeEndpoint, timeoutMs: 50 };
+
+      await expect(
+        client().call(slow, { audio_url: SECRET_URL }),
+      ).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+  });
+
+  describe('timeout', () => {
+    const slowReply = (extra: Partial<Reply>): Reply => ({
+      status: 200,
+      body: '{"transcript":"текст","seconds":3}',
+      delayMs: 300,
+      ...extra,
+    });
+
+    it('turns a silent server into UspacyUnavailableError', async () => {
+      replies[TRANSCRIBE] = slowReply({});
+
+      const error = await call(client(undefined, 50)).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(UspacyUnavailableError);
+      expect((error as Error).message).toContain('timed out after 50 ms');
+    });
+
+    it('also cuts a body that never finishes', async () => {
+      replies[TRANSCRIBE] = slowReply({ delayBodyOnly: true });
+
+      await expect(call(client(undefined, 50))).rejects.toBeInstanceOf(
+        UspacyUnavailableError,
+      );
+    });
+
+    it('lets the endpoint set its own limit', async () => {
+      replies[TRANSCRIBE] = slowReply({ delayMs: 150 });
+      const patient = { ...transcribe, timeoutMs: 2000 };
+      const impatient = { ...transcribe, timeoutMs: 50 };
+
+      await expect(
+        client(undefined, 50).call(patient, { audio_url: SECRET_URL }),
+      ).resolves.toBeDefined();
+      await expect(
+        client(undefined, 2000).call(impatient, { audio_url: SECRET_URL }),
+      ).rejects.toBeInstanceOf(UspacyUnavailableError);
+    });
+
+    it('limits the sign-in as well', async () => {
+      replies[SIGN_IN] = { ...session(1), delayMs: 300 };
+
+      await expect(call(client(undefined, 50))).rejects.toBeInstanceOf(
+        UspacyUnavailableError,
+      );
+      expect(to(TRANSCRIBE)).toHaveLength(0);
     });
   });
 
