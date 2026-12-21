@@ -39,6 +39,12 @@ describe('prompts', () => {
     );
   });
 
+  it('does not close a ticket whose result is still unknown (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо результат ще невідомий (клієнт піде перевіряти чи пробувати і сам не знає, чи допомогло), це не DONE.',
+    );
+  });
+
   it('keeps IN_PROGRESS for an explicitly unfinished action only (D-58)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'IN_PROGRESS (В роботі): лише коли розмова явно лишила незавершену дію',
