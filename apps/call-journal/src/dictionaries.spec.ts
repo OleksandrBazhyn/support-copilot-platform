@@ -2,6 +2,7 @@ import {
   createTestDatabase,
   type TestDatabase,
 } from '../test/support/test-database.js';
+import { ANALYSIS_INSTRUCTIONS } from './processing/llm.prompt.js';
 
 describe('product and request type dictionaries', () => {
   let db: TestDatabase;
@@ -71,7 +72,7 @@ describe('product and request type dictionaries', () => {
     });
 
     expect(types.map((t) => t.name)).toEqual([
-      'Помилка',
+      'Помилка ПЗ',
       'Встановлення/налаштування',
       'Консультація',
       'Видача/продовження КЕП',
@@ -81,6 +82,18 @@ describe('product and request type dictionaries', () => {
     ]);
   });
 
+  // the prompt names two types by hand (D-58): a rename must not leave it
+  // pointing at a value that is no longer in the dictionary
+  it.each(['Консультація', 'Видача/продовження КЕП'])(
+    'has the request type «%s» that the analysis prompt names',
+    async (name) => {
+      expect(ANALYSIS_INSTRUCTIONS).toContain(`«${name}»`);
+      await expect(
+        db.prisma.requestType.findUnique({ where: { name } }),
+      ).resolves.not.toBeNull();
+    },
+  );
+
   it('rejects a product with an existing name', async () => {
     await expect(
       db.prisma.product.create({ data: { name: 'Звітність' } }),
@@ -89,7 +102,7 @@ describe('product and request type dictionaries', () => {
 
   it('rejects a request type with an existing name', async () => {
     await expect(
-      db.prisma.requestType.create({ data: { name: 'Помилка' } }),
+      db.prisma.requestType.create({ data: { name: 'Помилка ПЗ' } }),
     ).rejects.toMatchObject({ code: 'P2002' });
   });
 
