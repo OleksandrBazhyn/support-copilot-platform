@@ -303,7 +303,10 @@ describe('MIN_TRANSCRIBE_SEC', () => {
     expect(parse('10')).toBe(10);
   });
 
-  it.each(['-1', '1.5', 'many'])('rejects MIN_TRANSCRIBE_SEC=%j', (value) => {
-    expect(() => parse(value)).toThrow(/MIN_TRANSCRIBE_SEC/);
-  });
+  it.each(['-1', '1.5', 'many', '61'])(
+    'rejects MIN_TRANSCRIBE_SEC=%j',
+    (value) => {
+      expect(() => parse(value)).toThrow(/MIN_TRANSCRIBE_SEC/);
+    },
+  );
 });

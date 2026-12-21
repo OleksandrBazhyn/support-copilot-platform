@@ -47,7 +47,7 @@ describe('ProcessingService', () => {
     phone: '380000000001',
     startedAt: new Date('2026-01-15T10:00:00Z'),
   } as Call;
-  const create = () =>
+  const create = (minTranscribeSec = 3) =>
     new ProcessingService(
       callsService as unknown as CallsService,
       {
@@ -55,7 +55,7 @@ describe('ProcessingService', () => {
           key === 'PROCESSING_ENABLED'
             ? true
             : key === 'MIN_TRANSCRIBE_SEC'
-              ? 3
+              ? minTranscribeSec
               : ['4550'],
       } as unknown as ConfigService<Env, true>,
       transcriber,
@@ -136,6 +136,28 @@ describe('ProcessingService', () => {
       expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('still skips a call of 0 s when MIN_TRANSCRIBE_SEC is 0', async () => {
+    callsService.claimNext.mockResolvedValue(
+      Object.assign({}, call, { durationSec: 0 }),
+    );
+
+    await create(0).tick();
+
+    expect(callsService.skip).toHaveBeenCalledTimes(1);
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('transcribes a call of 1 s when MIN_TRANSCRIBE_SEC is 0', async () => {
+    callsService.claimNext.mockResolvedValue(
+      Object.assign({}, call, { durationSec: 1 }),
+    );
+
+    await create(0).tick();
+
+    expect(callsService.skip).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+  });
 
   it('transcribes a call of unknown duration', async () => {
     callsService.claimNext.mockResolvedValue(

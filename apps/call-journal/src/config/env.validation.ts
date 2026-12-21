@@ -32,10 +32,11 @@ export const envSchema = z.object({
   TICKET_CANDIDATE_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   // calls shorter than this many seconds are skipped, not transcribed: Uspacy
   // answers 500 for a 1 s record and the call would repeat forever (D-52).
-  // 0 turns the check off; an unknown duration is never skipped
+  // 0 skips only calls of 0 s; an unknown duration is never skipped. At most
+  // 60: a typo must not silently skip every ordinary call
   MIN_TRANSCRIBE_SEC: z.preprocess(
     blankToUndefined,
-    z.coerce.number().int().min(0).default(3),
+    z.coerce.number().int().min(0).max(60).default(3),
   ),
   // false: calls are accepted and queued, but the worker leaves them pending
   PROCESSING_ENABLED: z.stringbool().default(true),

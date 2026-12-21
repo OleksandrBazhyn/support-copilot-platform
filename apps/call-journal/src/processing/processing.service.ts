@@ -96,11 +96,15 @@ export class ProcessingService implements OnModuleInit {
     const id = `call ${call.unitalkCallId}`;
     try {
       const minSec = this.config.get('MIN_TRANSCRIBE_SEC', { infer: true });
-      // an unknown duration (null) is not skipped; too short: the gateway
-      // would answer 503 for ever (D-52)
-      if (call.durationSec !== null && call.durationSec < minSec) {
+      // 0 s is never transcribed, whatever the threshold; an unknown duration
+      // (null) is not skipped; too short: the gateway would answer 503 for
+      // ever (D-52)
+      const { durationSec } = call;
+      if (durationSec === 0 || (durationSec !== null && durationSec < minSec)) {
         await this.callsService.skip(call, 'no conversation');
-        this.logger.log(`${id}: skipped (no conversation)`);
+        this.logger.log(
+          `${id}: skipped (no conversation, ${durationSec} s, threshold ${minSec} s)`,
+        );
         return;
       }
       this.logger.log(`${id}: transcribing`);
