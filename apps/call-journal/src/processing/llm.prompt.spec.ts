@@ -45,6 +45,18 @@ describe('prompts', () => {
     );
   });
 
+  it('gives TASK_ASSIGNED priority when another person does the action (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо цю дію виконає інша особа (розробник, вендор, інший відділ), це TASK_ASSIGNED, а не IN_PROGRESS.',
+    );
+  });
+
+  it('keeps side matters out of the request type (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Додаткові справи в тій самій розмові впливають на products і ticket_summary, але не на тип.',
+    );
+  });
+
   it('keeps IN_PROGRESS for an explicitly unfinished action only (D-58)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'IN_PROGRESS (В роботі): лише коли розмова явно лишила незавершену дію',
