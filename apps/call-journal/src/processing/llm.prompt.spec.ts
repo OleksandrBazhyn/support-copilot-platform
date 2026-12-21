@@ -5,13 +5,14 @@ import {
 } from './llm.prompt.js';
 
 describe('prompts', () => {
-  // the note goes to the CRM under the name of the operator: it must not name
-  // the gender of the operator or of the client
-  it('asks for a note without gender, in both prompts', () => {
-    expect(NOTE_INSTRUCTIONS).toContain('Без роду');
+  // the note goes to the CRM under the name of the operator (a man, the only
+  // operator for now): his own actions are masculine singular; the client's
+  // gender is never named
+  it('asks for the operator in the masculine singular for own actions, no client gender', () => {
+    expect(NOTE_INSTRUCTIONS).toContain('Рід і число');
+    expect(NOTE_INSTRUCTIONS).toContain('«пояснив», «показав»');
     expect(NOTE_INSTRUCTIONS).toContain('Про клієнта не вказуй статі');
-    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду');
-    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду, як у call_summary');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Рід і число, як у call_summary');
   });
 
   // ANALYSIS_INSTRUCTIONS is built from NOTE_INSTRUCTIONS by replacing one
