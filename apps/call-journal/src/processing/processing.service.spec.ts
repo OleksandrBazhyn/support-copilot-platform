@@ -218,6 +218,8 @@ describe('ProcessingService', () => {
           status: 'IN_PROGRESS',
           products: ['Продукт А'],
           requestType: null,
+          companyTitle: null,
+          calls: [],
         },
       ];
       const dictionaries = {

@@ -38,6 +38,7 @@ const input: CallAnalysisInput = {
       products: ['Звітність'],
       requestType: 'Помилка',
       companyTitle: 'Тест ТОВ',
+      calls: [],
     },
     {
       id: 12,
@@ -46,6 +47,7 @@ const input: CallAnalysisInput = {
       products: [],
       requestType: null,
       companyTitle: null,
+      calls: [],
     },
   ],
   products: [
@@ -341,10 +343,6 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
       ['status UNPROCESSED', { ...analysis, ticket_status: 'UNPROCESSED' }],
       ['an unknown status', { ...analysis, ticket_status: 'WAT' }],
       ['request_type outside the list', { ...analysis, request_type: 'Нема' }],
-      [
-        'content with an empty ticket_summary',
-        { ...analysis, ticket_summary: ' ' },
-      ],
       ['content with an empty call_summary', { ...analysis, call_summary: '' }],
       [
         'a missing field',

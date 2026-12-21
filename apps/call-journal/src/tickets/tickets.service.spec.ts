@@ -191,7 +191,92 @@ describe('TicketsService.findCandidates (D-20, D-60)', () => {
       products: [],
       requestType: null,
       companyTitle: null,
+      calls: [],
     });
+  });
+
+  const call = (
+    ticketId: number,
+    startedAt: Date,
+    callSummary: string | null,
+  ) =>
+    db.prisma.call.create({
+      data: {
+        unitalkCallId: `fixture-${ticketId}-${startedAt.getTime()}-${Math.random()}`,
+        rawPayload: {},
+        phone: PHONE,
+        startedAt,
+        callSummary,
+        ticketId,
+      },
+    });
+
+  it('gives the summaries of the calls of the ticket, oldest first (D-63)', async () => {
+    const t = await ticket(ago(DAY_MS));
+    const second = await call(t.id, ago(2 * DAY_MS), 'Другий');
+    const first = await call(t.id, ago(3 * DAY_MS), 'Перший');
+    const sameTime = await call(t.id, ago(2 * DAY_MS), 'Третій, той самий час');
+    await call(t.id, ago(DAY_MS), 'Останній');
+
+    const [candidate] = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(candidate.calls).toEqual([
+      { startedAt: first.startedAt, summary: 'Перший' },
+      { startedAt: second.startedAt, summary: 'Другий' },
+      { startedAt: sameTime.startedAt, summary: 'Третій, той самий час' },
+      { startedAt: ago(DAY_MS), summary: 'Останній' },
+    ]);
+  });
+
+  it('skips calls without a summary, with an empty one and with a blank one (D-63)', async () => {
+    const t = await ticket(ago(DAY_MS));
+    await call(t.id, ago(4 * DAY_MS), null);
+    await call(t.id, ago(3 * DAY_MS), '');
+    await call(t.id, ago(2 * DAY_MS), '   ');
+    await call(t.id, ago(DAY_MS), 'Є зміст');
+
+    const [candidate] = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(candidate.calls.map((c) => c.summary)).toEqual(['Є зміст']);
+  });
+
+  it('takes the ten latest calls, in chronological order (D-63)', async () => {
+    const t = await ticket(ago(DAY_MS));
+    for (let i = 1; i <= 12; i++)
+      await call(t.id, ago(i * 1000), `Дзвінок ${i}`);
+
+    const [candidate] = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(candidate.calls.map((c) => c.summary)).toEqual(
+      [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((i) => `Дзвінок ${i}`),
+    );
+  });
+
+  it('does not count empty summaries in the limit of ten (D-63)', async () => {
+    const t = await ticket(ago(DAY_MS));
+    for (let i = 1; i <= 10; i++)
+      await call(t.id, ago((i + 5) * 1000), `Дзвінок ${i}`);
+    for (let i = 1; i <= 5; i++) await call(t.id, ago(i * 1000), '');
+
+    const [candidate] = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(candidate.calls).toHaveLength(10);
+  });
+
+  it('gives the calls of a closed candidate and not the calls of another ticket (D-60, D-63)', async () => {
+    const closed = await ticket(ago(DAY_MS), { status: TicketStatus.DONE });
+    const other = await ticket(ago(2 * DAY_MS));
+    await call(closed.id, ago(DAY_MS), 'Закрите');
+    await call(other.id, ago(2 * DAY_MS), 'Інше');
+
+    const result = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(result.find((c) => c.id === closed.id)?.calls).toMatchObject([
+      { summary: 'Закрите' },
+    ]);
+    expect(result.find((c) => c.id === other.id)?.calls).toMatchObject([
+      { summary: 'Інше' },
+    ]);
   });
 
   it('shows the company of a candidate (D-62)', async () => {
