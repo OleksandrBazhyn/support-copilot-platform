@@ -51,6 +51,28 @@ export const envSchema = z.object({
       })
       .optional(),
   ),
+  // the LLM that writes the notes (D-51); both are needed while
+  // PROCESSING_ENABLED is true: see validateEnv. The model is not in the code
+  // (D-16): it is chosen by comparison in TEL-4.3
+  OPENAI_API_KEY: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      // it goes into the Authorization header
+      .regex(/^[\x21-\x7E]+$/, {
+        message: 'OPENAI_API_KEY must be printable characters without spaces',
+      })
+      .optional(),
+  ),
+  OPENAI_MODEL: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .regex(/^[\x21-\x7E]+$/, {
+        message: 'OPENAI_MODEL must be a model name without spaces',
+      })
+      .optional(),
+  ),
   WEBHOOK_TOKEN: z
     .string()
     .min(32, { message: 'WEBHOOK_TOKEN must be at least 32 characters' })
@@ -62,7 +84,13 @@ export const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
-const GATEWAY_REQUIRED = ['USPACY_GATEWAY_URL', 'USPACY_GATEWAY_KEY'] as const;
+// the worker calls the gateway and the LLM
+const PROCESSING_REQUIRED = [
+  'USPACY_GATEWAY_URL',
+  'USPACY_GATEWAY_KEY',
+  'OPENAI_API_KEY',
+  'OPENAI_MODEL',
+] as const;
 
 export const validateEnv = (env: Record<string, unknown>): Env => {
   const result = envSchema.safeParse(env);
@@ -70,10 +98,10 @@ export const validateEnv = (env: Record<string, unknown>): Env => {
     throw new Error(`Invalid environment variables: ${result.error.message}`);
   }
 
-  // the worker calls the gateway; with processing off, calls only queue up
-  // and the app must still start without these
+  // with processing off, calls only queue up and the app must still start
+  // without these
   if (result.data.PROCESSING_ENABLED) {
-    const missing = GATEWAY_REQUIRED.filter((name) => !result.data[name]);
+    const missing = PROCESSING_REQUIRED.filter((name) => !result.data[name]);
     if (missing.length) {
       throw new Error(
         `Invalid environment variables: ${missing.join(', ')} required while PROCESSING_ENABLED is true`,
