@@ -56,7 +56,8 @@ interface Format {
 // become enums; a nullable value is an enum with null in it. An empty list
 // cannot be an enum, so no products = `maxItems: 0`. No allOf/oneOf/if.
 // Checked by a real request on gpt-6-luna, 21.12.2026 (D-53): with candidates,
-// without them, and with an empty reference.
+// without them, and with an empty reference. company_index has the same shape as
+// ticket_id (an integer enum with null; only null when there are no companies).
 const analysisFormat = (input: CallAnalysisInput): Format => ({
   type: 'json_schema',
   name: 'call_analysis',
@@ -85,6 +86,11 @@ const analysisFormat = (input: CallAnalysisInput): Format => ({
         type: ['string', 'null'],
         enum: [...input.requestTypes, null],
       },
+      // the number in the list of the request; no list = only null (D-62)
+      company_index: {
+        type: ['integer', 'null'],
+        enum: [...input.companies.map((_, index) => index + 1), null],
+      },
     },
     required: [
       'has_content',
@@ -95,6 +101,7 @@ const analysisFormat = (input: CallAnalysisInput): Format => ({
       'ticket_status',
       'products',
       'request_type',
+      'company_index',
     ],
     additionalProperties: false,
   },

@@ -10,6 +10,7 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 import type { CallAnalysis } from './llm.provider.js';
 import {
+  CompaniesUnavailableError,
   LlmUnavailableError,
   ProcessingError,
   TranscriberUnavailableError,
@@ -32,9 +33,11 @@ describe('ProcessingService queue (TEL-4.2)', () => {
     ticket_status: 'IN_PROGRESS',
     products: [],
     request_type: null,
+    company_index: null,
   };
   const transcriber = { transcribe: vi.fn() };
   const llm = { writeNote: vi.fn(), analyzeCall: vi.fn() };
+  const companies = { companiesByPhone: vi.fn() };
 
   const insert = (unitalkCallId: string, receivedAt: Date, extra = {}) =>
     db.prisma.call.create({
@@ -71,9 +74,11 @@ describe('ProcessingService queue (TEL-4.2)', () => {
       transcriber,
       llm,
       tickets,
+      companies,
     );
     transcriber.transcribe.mockResolvedValue('Тестовий текст');
     llm.analyzeCall.mockResolvedValue(analysis);
+    companies.companiesByPhone.mockResolvedValue([]);
   });
 
   afterEach(async () => {
@@ -112,6 +117,7 @@ describe('ProcessingService queue (TEL-4.2)', () => {
         { name: 'Звітність', description: expect.any(String) },
       ]),
       requestTypes: expect.arrayContaining([expect.any(String)]),
+      companies: [],
     });
     const done = await db.prisma.call.findUniqueOrThrow({
       where: { unitalkCallId: 'one' },
@@ -200,6 +206,45 @@ describe('ProcessingService queue (TEL-4.2)', () => {
       expect(llm.analyzeCall).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('writes the company the model chose from the gateway list, not the one it names (D-62)', async () => {
+    companies.companiesByPhone.mockResolvedValue([
+      { title: 'Тест ТОВ', edrpou: '12345678' },
+    ]);
+    llm.analyzeCall.mockResolvedValue({ ...analysis, company_index: 1 });
+    await insert('one', new Date('2026-01-15T09:00:00Z'));
+
+    await service.tick();
+    await service.tick();
+
+    expect(companies.companiesByPhone).toHaveBeenCalledWith('380000000001');
+    expect(llm.analyzeCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companies: [{ title: 'Тест ТОВ', edrpou: '12345678' }],
+      }),
+    );
+    await expect(db.prisma.ticket.findFirstOrThrow()).resolves.toMatchObject({
+      edrpou: '12345678',
+      companyTitle: 'Тест ТОВ',
+    });
+  });
+
+  it('keeps the transcript and does not use an attempt while the gateway is unavailable (D-11, D-62)', async () => {
+    companies.companiesByPhone.mockRejectedValue(
+      new CompaniesUnavailableError('gateway: unreachable'),
+    );
+    await insert('one', new Date('2026-01-15T09:00:00Z'));
+
+    await service.tick();
+    await service.tick();
+
+    expect(await statusOf('one')).toBe(ProcStatus.TRANSCRIBED);
+    await expect(
+      db.prisma.call.findUniqueOrThrow({ where: { unitalkCallId: 'one' } }),
+    ).resolves.toMatchObject({ attempts: 0, error: 'gateway: unreachable' });
+    expect(llm.analyzeCall).not.toHaveBeenCalled();
+    await expect(db.prisma.ticket.count()).resolves.toBe(0);
+  });
 
   it('skips a pending call shorter than the threshold, so it does not block the next call of the phone (D-52, D-22)', async () => {
     // Uspacy cannot transcribe the short record: without the skip the call

@@ -4,11 +4,13 @@ import type { Env } from '../config/env.validation.js';
 import type { Call } from '../generated/prisma/client.js';
 import {
   LlmAuthError,
+  CompaniesUnavailableError,
   LlmUnavailableError,
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
 import type { TicketsService } from '../tickets/tickets.service.js';
+import type { CompaniesProvider } from './companies.provider.js';
 import { ProcessingService } from './processing.service.js';
 import type { CallAnalysis } from './llm.provider.js';
 
@@ -31,6 +33,8 @@ describe('ProcessingService', () => {
   const transcriber = { transcribe: vi.fn() };
   const llm = { writeNote: vi.fn(), analyzeCall: vi.fn() };
   const tickets = { findCandidates: vi.fn(), dictionaries: vi.fn() };
+  const companies = { companiesByPhone: vi.fn() };
+  const companyList = [{ title: 'Тест ТОВ', edrpou: '12345678' }];
   const analysis: CallAnalysis = {
     has_content: true,
     call_summary: 'Клієнт питає про ПДВ',
@@ -40,6 +44,7 @@ describe('ProcessingService', () => {
     ticket_status: 'IN_PROGRESS',
     products: [],
     request_type: null,
+    company_index: null,
   };
   const summarizing = {
     ...call,
@@ -61,6 +66,7 @@ describe('ProcessingService', () => {
       transcriber,
       llm,
       tickets as unknown as TicketsService,
+      companies as CompaniesProvider,
     );
 
   beforeEach(() => {
@@ -70,6 +76,7 @@ describe('ProcessingService', () => {
     callsService.claimTranscribed.mockResolvedValue(null);
     llm.analyzeCall.mockResolvedValue(analysis);
     tickets.findCandidates.mockResolvedValue([]);
+    companies.companiesByPhone.mockResolvedValue(companyList);
     tickets.dictionaries.mockResolvedValue({ products: [], requestTypes: [] });
     transcriber.transcribe.mockResolvedValue('Тестовий текст');
   });
@@ -230,9 +237,16 @@ describe('ProcessingService', () => {
         transcript: 'Тестовий текст',
         candidates,
         ...dictionaries,
+        companies: companyList,
       });
       expect(llm.writeNote).not.toHaveBeenCalled();
-      expect(callsService.finish).toHaveBeenCalledWith(summarizing, analysis);
+      expect(companies.companiesByPhone).toHaveBeenCalledWith('380000000001');
+      expect(callsService.finish).toHaveBeenCalledWith(
+        summarizing,
+        analysis,
+        expect.any(Date),
+        companyList,
+      );
     });
 
     it('claims with the operators of the queue', async () => {
@@ -253,7 +267,12 @@ describe('ProcessingService', () => {
 
       await create().tick();
 
-      expect(callsService.finish).toHaveBeenCalledWith(summarizing, silent);
+      expect(callsService.finish).toHaveBeenCalledWith(
+        summarizing,
+        silent,
+        expect.any(Date),
+        companyList,
+      );
     });
 
     it.each(['', '  \n '])(
@@ -265,16 +284,23 @@ describe('ProcessingService', () => {
 
         expect(llm.analyzeCall).not.toHaveBeenCalled();
         expect(tickets.findCandidates).not.toHaveBeenCalled();
-        expect(callsService.finish).toHaveBeenCalledWith(summarizing, {
-          has_content: false,
-          call_summary: '',
-          is_technical: false,
-          ticket_id: null,
-          ticket_summary: '',
-          ticket_status: 'IN_PROGRESS',
-          products: [],
-          request_type: null,
-        });
+        expect(companies.companiesByPhone).not.toHaveBeenCalled();
+        expect(callsService.finish).toHaveBeenCalledWith(
+          summarizing,
+          {
+            has_content: false,
+            call_summary: '',
+            is_technical: false,
+            ticket_id: null,
+            ticket_summary: '',
+            ticket_status: 'IN_PROGRESS',
+            products: [],
+            request_type: null,
+            company_index: null,
+          },
+          expect.any(Date),
+          [],
+        );
       },
     );
 
@@ -304,6 +330,7 @@ describe('ProcessingService', () => {
         await create().tick();
 
         expect(llm.analyzeCall).not.toHaveBeenCalled();
+        expect(companies.companiesByPhone).not.toHaveBeenCalled();
         expect(callsService.finish).not.toHaveBeenCalled();
         expect(callsService.retryLater).toHaveBeenCalledWith(
           expect.anything(),
@@ -344,6 +371,50 @@ describe('ProcessingService', () => {
       );
       expect(callsService.retryLater).not.toHaveBeenCalled();
       expect(transcriber.transcribe).not.toHaveBeenCalled();
+    });
+
+    it('does not count an attempt while the gateway cannot give the companies (D-62)', async () => {
+      claimed('Тестовий текст');
+      const error = new CompaniesUnavailableError('gateway: unreachable');
+      companies.companiesByPhone.mockRejectedValue(error);
+
+      await create().tick();
+
+      expect(callsService.postpone).toHaveBeenCalledWith(
+        summarizing,
+        error.message,
+      );
+      expect(callsService.retryLater).not.toHaveBeenCalled();
+      expect(llm.analyzeCall).not.toHaveBeenCalled();
+      expect(callsService.finish).not.toHaveBeenCalled();
+    });
+
+    it('counts an attempt when the gateway fails in another way (D-62)', async () => {
+      claimed('Тестовий текст');
+      companies.companiesByPhone.mockRejectedValue(
+        new ProcessingError('gateway: uspacy answered unexpectedly'),
+      );
+
+      await create().tick();
+
+      expect(callsService.retryLater).toHaveBeenCalledWith(
+        summarizing,
+        'gateway: uspacy answered unexpectedly',
+      );
+      expect(callsService.postpone).not.toHaveBeenCalled();
+      expect(llm.analyzeCall).not.toHaveBeenCalled();
+    });
+
+    it('works with no companies at all: the LLM gets an empty list (D-62)', async () => {
+      claimed('Тестовий текст');
+      companies.companiesByPhone.mockResolvedValue([]);
+
+      await create().tick();
+
+      expect(llm.analyzeCall).toHaveBeenCalledWith(
+        expect.objectContaining({ companies: [] }),
+      );
+      expect(callsService.finish).toHaveBeenCalled();
     });
 
     it.each([
@@ -387,6 +458,7 @@ describe('ProcessingService', () => {
       transcriber,
       llm,
       tickets as unknown as TicketsService,
+      companies as CompaniesProvider,
     );
 
     await off.tick();

@@ -8,9 +8,15 @@ import { TicketsService } from '../tickets/tickets.service.js';
 import {
   LLM_PROVIDER,
   type CallAnalysis,
+  type CompanyOption,
   type LlmProvider,
 } from './llm.provider.js';
 import {
+  COMPANIES_PROVIDER,
+  type CompaniesProvider,
+} from './companies.provider.js';
+import {
+  CompaniesUnavailableError,
   LlmUnavailableError,
   ProcessingError,
   TranscriberUnavailableError,
@@ -38,6 +44,7 @@ const NO_CONTENT: CallAnalysis = {
   ticket_status: 'IN_PROGRESS',
   products: [],
   request_type: null,
+  company_index: null,
 };
 
 @Injectable()
@@ -52,6 +59,7 @@ export class ProcessingService implements OnModuleInit {
     private readonly transcriber: TranscriptionProvider,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
     private readonly tickets: TicketsService,
+    @Inject(COMPANIES_PROVIDER) private readonly companies: CompaniesProvider,
   ) {}
 
   onModuleInit(): void {
@@ -133,14 +141,24 @@ export class ProcessingService implements OnModuleInit {
       if (text === null) throw new ProcessingError('transcript is missing');
       this.logger.log(`${id}: summarizing`);
       // no words, no content: the LLM is not asked (D-23)
-      const analysis =
-        text.trim() === '' ? NO_CONTENT : await this.analyze(call, text);
-      const written = await this.callsService.finish(call, analysis);
+      const { analysis, companies } =
+        text.trim() === ''
+          ? { analysis: NO_CONTENT, companies: [] }
+          : await this.analyze(call, text);
+      const written = await this.callsService.finish(
+        call,
+        analysis,
+        new Date(),
+        companies,
+      );
       this.logger.log(`${id}: ${written ? 'done' : 'result is late, dropped'}`);
     } catch (error) {
       const reason = reasonOf(error);
       this.logger.warn(`${id}: ${reason}`);
-      if (error instanceof LlmUnavailableError) {
+      if (
+        error instanceof LlmUnavailableError ||
+        error instanceof CompaniesUnavailableError
+      ) {
         await this.callsService.postpone(call, reason);
       } else {
         await this.callsService.retryLater(call, reason);
@@ -150,20 +168,29 @@ export class ProcessingService implements OnModuleInit {
 
   // candidates and the reference come from the database (D-20, D-27); the
   // LLM decides, the write is `finish`
-  private async analyze(call: Call, transcript: string): Promise<CallAnalysis> {
+  // the companies come from the gateway (D-61, D-62); the list goes on to the
+  // write, which takes the chosen company from it
+  private async analyze(
+    call: Call,
+    transcript: string,
+  ): Promise<{ analysis: CallAnalysis; companies: CompanyOption[] }> {
     // without them there are no candidates and no ticket to write
     if (call.phone === null || call.startedAt === null) {
       throw new ProcessingError('call has no phone or start time');
     }
-    const [candidates, { products, requestTypes }] = await Promise.all([
-      this.tickets.findCandidates(call.phone, call.startedAt),
-      this.tickets.dictionaries(),
-    ]);
-    return this.llm.analyzeCall({
+    const [candidates, { products, requestTypes }, companies] =
+      await Promise.all([
+        this.tickets.findCandidates(call.phone, call.startedAt),
+        this.tickets.dictionaries(),
+        this.companies.companiesByPhone(call.phone),
+      ]);
+    const analysis = await this.llm.analyzeCall({
       transcript,
       candidates,
       products,
       requestTypes,
+      companies,
     });
+    return { analysis, companies };
   }
 }

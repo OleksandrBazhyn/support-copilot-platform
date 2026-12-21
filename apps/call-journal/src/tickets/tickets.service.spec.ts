@@ -190,7 +190,20 @@ describe('TicketsService.findCandidates (D-20, D-60)', () => {
       status: TicketStatus.IN_PROGRESS,
       products: [],
       requestType: null,
+      companyTitle: null,
     });
+  });
+
+  it('shows the company of a candidate (D-62)', async () => {
+    const t = await ticket(ago(DAY_MS));
+    await db.prisma.ticket.update({
+      where: { id: t.id },
+      data: { companyTitle: 'Тест ТОВ', edrpou: '12345678' },
+    });
+
+    const [candidate] = await service.findCandidates(PHONE, CALL_AT);
+
+    expect(candidate).toMatchObject({ id: t.id, companyTitle: 'Тест ТОВ' });
   });
 
   it('returns an empty list without candidates', async () => {

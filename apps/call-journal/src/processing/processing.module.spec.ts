@@ -5,7 +5,12 @@ import {
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
-import { createLlm, createTranscriber } from './processing.module.js';
+import { GatewayCompaniesProvider } from './gateway.companies.provider.js';
+import {
+  createCompanies,
+  createLlm,
+  createTranscriber,
+} from './processing.module.js';
 import type { RecordingDownloader } from './recording.downloader.js';
 
 // the wiring only: each provider has its own spec
@@ -88,4 +93,34 @@ describe('createLlm', () => {
       );
     },
   );
+});
+
+describe('createCompanies', () => {
+  const build = (settings: Partial<Env>) =>
+    createCompanies({
+      get: (name: keyof Env) => settings[name],
+    } as unknown as ConfigService<Env, true>);
+
+  it('builds the gateway client from its address and key', () => {
+    expect(
+      build({
+        USPACY_GATEWAY_URL: 'http://gateway.test:3001',
+        USPACY_GATEWAY_KEY: 'fixture-key',
+      }),
+    ).toBeInstanceOf(GatewayCompaniesProvider);
+  });
+
+  it('without the gateway but with Whisper the list is empty, no error', async () => {
+    await expect(
+      build({
+        WHISPER_URL: 'http://whisper.example.test:8000',
+      }).companiesByPhone('380000000001'),
+    ).resolves.toEqual([]);
+  });
+
+  it('is built without the settings (processing off), and a call then fails', async () => {
+    await expect(build({}).companiesByPhone('380000000001')).rejects.toThrow(
+      'gateway is not configured',
+    );
+  });
 });

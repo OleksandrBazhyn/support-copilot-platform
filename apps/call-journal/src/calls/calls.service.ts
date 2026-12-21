@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { type Call, Prisma, ProcStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { CallAnalysis } from '../processing/llm.provider.js';
+import type {
+  CallAnalysis,
+  CompanyOption,
+} from '../processing/llm.provider.js';
 import { ProcessingError } from '../processing/processing.errors.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 
@@ -218,6 +221,8 @@ export class CallsService {
     call: Call,
     analysis: CallAnalysis,
     now = new Date(),
+    // the companies the model chose from (D-62)
+    companies: CompanyOption[] = [],
   ): Promise<boolean> {
     // inside the callback use `tx`, never `this.prisma`
     return this.prisma.$transaction(async (tx) => {
@@ -246,6 +251,7 @@ export class CallsService {
         phone: call.phone,
         startedAt: call.startedAt,
         analysis,
+        companies,
         now,
       });
       await tx.call.update({ where: { id: call.id }, data: { ticketId } });

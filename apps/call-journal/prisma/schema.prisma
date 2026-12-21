@@ -97,6 +97,10 @@ model Ticket {
   requestTypeId Int?         @map("request_type_id")
   requestType   RequestType? @relation(fields: [requestTypeId], references: [id], onDelete: SetNull)
 
+  // компанія клієнта зі списку Uspacy, яку обрала LLM (D-62); null = не визначено
+  edrpou       String?
+  companyTitle String? @map("company_title")
+
   calls    Call[]
   products TicketProduct[]
 

@@ -17,3 +17,8 @@ export class LlmUnavailableError extends ProcessingError {}
 // the LLM rejected our key: to the queue still "unavailable" (the call waits,
 // D-11), but told apart so that the log can say what to fix
 export class LlmAuthError extends LlmUnavailableError {}
+
+// the gateway cannot give the companies (network, timeout, Uspacy unavailable,
+// our key rejected): the call waits without using an attempt (D-11, D-62). Its
+// own class: it is a different service than the LLM
+export class CompaniesUnavailableError extends ProcessingError {}
