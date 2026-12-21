@@ -19,7 +19,7 @@
         -144
       ],
       "id": "a2d0102d-e820-4427-a1cb-f4e7d1fb8c00",
-      "name": "Schedule Trigger"
+      "name": "Кожні 10 хв"
     },
     {
       "parameters": {},
@@ -55,7 +55,7 @@
         0
       ],
       "id": "97d74351-49c3-4466-be71-c29576a80e9e",
-      "name": "HTTP Request",
+      "name": "Отримати всі звернення",
       "credentials": {
         "httpHeaderAuth": {
           "name": "Header Auth account"
@@ -94,7 +94,7 @@
         0
       ],
       "id": "cddcb05b-4b94-4940-ab8f-5d583e523562",
-      "name": "If"
+      "name": "З дня запровадження системи"
     },
     {
       "parameters": {
@@ -261,20 +261,226 @@
         -144
       ],
       "id": "547bb2b0-e4fd-4203-b8fd-c52fb7c3eefe",
-      "name": "Append or update row in sheet",
+      "name": "Звітність за договором. Журнал звернень",
       "credentials": {
         "googleApi": {
           "name": "Google Service Account account"
         }
       }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "6cccfedc-b6f5-4c32-a923-9d419350bf06",
+              "leftValue": "={{ $json.isTechnical }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        576,
+        -288
+      ],
+      "id": "e16b8a07-cd51-4e99-a127-78144b62d164",
+      "name": "Технічне?"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SHARED_SPREADSHEET_URL",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ ['Січень','Лютий','Березень','Квітень','Травень','Червень','Липень','Серпень','Вересень','Жовтень','Листопад','Грудень'][DateTime.fromISO($json.openedAt, {zone:'Europe/Kyiv'}).month - 1] }} Тех Підтр наші",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ String($json.id) }}",
+            "Дата звернення": "={{ DateTime.fromISO($json.openedAt, {zone:'Europe/Kyiv'}).toFormat('dd.MM.yyyy') }}",
+            "ЄДРПОУ/ІПН": "={{ $json.edrpou ?? '' }}",
+            "Суть звернення": "={{ $json.summary }}",
+            "Контакт": "={{ $json.contact }}",
+            "Тип звернення": "={{ $json.products.join(', ') }}",
+            "Відповідальний": "REPLACE_WITH_RESPONSIBLE",
+            "Статус": "={{ {IN_PROGRESS:'В роботі', TASK_ASSIGNED:'Поставлено задачу', DONE:'Завершено'}[$json.status] }}",
+            "Дата закриття": "={{ $json.closedAt ? DateTime.fromISO($json.closedAt, {zone:'Europe/Kyiv'}).toFormat('dd.MM.yyyy') : '' }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "Дата звернення",
+              "displayName": "Дата звернення",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "ЄДРПОУ/ІПН",
+              "displayName": "ЄДРПОУ/ІПН",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Суть звернення",
+              "displayName": "Суть звернення",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Контакт",
+              "displayName": "Контакт",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Тип звернення",
+              "displayName": "Тип звернення",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Відповідальний",
+              "displayName": "Відповідальний",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Статус",
+              "displayName": "Статус",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Дата закриття",
+              "displayName": "Дата закриття",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Компанія",
+              "displayName": "Компанія",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Ліцензії",
+              "displayName": "Ліцензії",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Примітка",
+              "displayName": "Примітка",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        -320
+      ],
+      "id": "d3c0705a-9564-42b1-81d0-b673537d9267",
+      "name": "Звернення техпідтримка",
+      "credentials": {
+        "googleApi": {
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
     }
   ],
   "connections": {
-    "Schedule Trigger": {
+    "Кожні 10 хв": {
       "main": [
         [
           {
-            "node": "HTTP Request",
+            "node": "Отримати всі звернення",
             "type": "main",
             "index": 0
           }
@@ -285,29 +491,45 @@
       "main": [
         [
           {
-            "node": "HTTP Request",
+            "node": "Отримати всі звернення",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "HTTP Request": {
+    "Отримати всі звернення": {
       "main": [
         [
           {
-            "node": "If",
+            "node": "З дня запровадження системи",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "If": {
+    "З дня запровадження системи": {
       "main": [
         [
           {
-            "node": "Append or update row in sheet",
+            "node": "Звітність за договором. Журнал звернень",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Технічне?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Технічне?": {
+      "main": [
+        [
+          {
+            "node": "Звернення техпідтримка",
             "type": "main",
             "index": 0
           }
