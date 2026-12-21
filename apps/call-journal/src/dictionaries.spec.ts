@@ -84,7 +84,12 @@ describe('product and request type dictionaries', () => {
 
   // the prompt names some types by hand (D-58, D-59): a rename must not leave it
   // pointing at a value that is no longer in the dictionary
-  it.each(['Консультація', 'Видача/продовження КЕП', 'Організаційне'])(
+  it.each([
+    'Консультація',
+    'Видача/продовження КЕП',
+    'Організаційне',
+    'Ліцензія/оплата',
+  ])(
     'has the request type «%s» that the analysis prompt names',
     async (name) => {
       expect(ANALYSIS_INSTRUCTIONS).toContain(`«${name}»`);

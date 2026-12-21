@@ -62,25 +62,37 @@ const changedFields = (
   );
 };
 
-const valueOf = (result: Result, field: Field): string =>
-  field === 'products'
-    ? showProducts(result.products)
-    : show(
-        field === 'has_content'
-          ? result.hasContent
-          : field === 'status'
-            ? result.status
-            : result.type,
-      );
+interface Run {
+  analysis: CallAnalysis;
+  fresh: Result;
+  ms: number;
+}
+
+// what the runs of one call are compared by: the fields above and is_technical
+const RUN_FIELDS = [...FIELDS, 'is_technical'] as const;
+type RunField = (typeof RUN_FIELDS)[number];
+
+const valueOf = (run: Run, field: RunField): string =>
+  field === 'is_technical'
+    ? String(run.analysis.is_technical)
+    : field === 'products'
+      ? showProducts(run.fresh.products)
+      : show(
+          field === 'has_content'
+            ? run.fresh.hasContent
+            : field === 'status'
+              ? run.fresh.status
+              : run.fresh.type,
+        );
 
 // the fields in which the runs of one call gave different answers
-const differingFields = (results: Result[]): Field[] =>
-  FIELDS.filter(
-    (field) => new Set(results.map((r) => valueOf(r, field))).size > 1,
+const differingFields = (runs: Run[]): RunField[] =>
+  RUN_FIELDS.filter(
+    (field) => new Set(runs.map((r) => valueOf(r, field))).size > 1,
   );
 
-const variants = (results: Result[], field: Field): string =>
-  [...new Set(results.map((r) => valueOf(r, field)))].sort().join('|');
+const variants = (runs: Run[], field: RunField): string =>
+  [...new Set(runs.map((r) => valueOf(r, field)))].sort().join('|');
 
 const bump = (counts: Map<string, number>, key: string): void => {
   counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -187,8 +199,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
     }
     // the runs go one after another; a failed run counts as an error and
     // does not stop the rest
-    const runs: Array<{ analysis: CallAnalysis; fresh: Result; ms: number }> =
-      [];
+    const runs: Run[] = [];
     for (let run = 0; run < runCount; run++) {
       const started = performance.now();
       let analysis: CallAnalysis;
@@ -201,7 +212,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
       } catch (error) {
         errors += 1;
         write(
-          `error: ${describeError(error)} (${Math.round(performance.now() - started)} ms)`,
+          `${runCount > 1 ? `run ${run + 1}/${runCount} ` : ''}error: ${describeError(error)} (${Math.round(performance.now() - started)} ms)`,
         );
         continue;
       }
@@ -219,31 +230,37 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
         : { hasContent: false, status: null, type: null, products: [] };
       runs.push({ analysis, fresh, ms });
     }
+    // with several runs: the verdict needs at least two successful ones
+    const runsLabel =
+      runs.length === runCount
+        ? `runs: ${runCount}`
+        : `runs: ${runs.length} of ${runCount} ok`;
     // everything below is about the first successful run
     const first = runs[0];
-    if (!first) continue;
+    if (!first) {
+      if (runCount > 1) write(`${runsLabel}, not enough to compare`);
+      continue;
+    }
     const { analysis, fresh, ms } = first;
     write(
       `new:    ${describe(fresh)}, is_technical=${analysis.is_technical} (${ms} ms)`,
     );
     if (runCount > 1) {
-      const differs = differingFields(runs.map((run) => run.fresh));
-      if (differs.length === 0) {
-        write(`runs: ${runCount}, stable`);
+      if (runs.length < 2) {
+        write(`${runsLabel}, not enough to compare`);
       } else {
-        unstable += 1;
-        write(`runs: ${runCount}, differs: ${differs.join(', ')}`);
-        write(
-          `variants: ${differs
-            .map(
-              (field) =>
-                `${field}: ${variants(
-                  runs.map((run) => run.fresh),
-                  field,
-                )}`,
-            )
-            .join('; ')}`,
-        );
+        const differs = differingFields(runs);
+        if (differs.length === 0) {
+          write(`${runsLabel}, stable`);
+        } else {
+          unstable += 1;
+          write(`${runsLabel}, differs: ${differs.join(', ')}`);
+          write(
+            `variants: ${differs
+              .map((field) => `${field}: ${variants(runs, field)}`)
+              .join('; ')}`,
+          );
+        }
       }
     }
     if (shared) notCompared += 1;
@@ -266,7 +283,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   write('');
   write('=== summary ===');
   write(
-    `calls: ${rows.length}, ok ${ok}, errors ${errors}, skipped ${skipped}`,
+    `calls: ${rows.length}, ${runCount > 1 ? 'runs ' : ''}ok ${ok}, errors ${errors}, skipped ${skipped}`,
   );
   write(`new statuses: ${histogram(statuses)}`);
   write(`new types: ${histogram(types)}`);

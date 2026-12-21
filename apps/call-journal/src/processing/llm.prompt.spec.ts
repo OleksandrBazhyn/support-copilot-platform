@@ -29,7 +29,7 @@ describe('prompts', () => {
 
   it('closes a ticket when our side owes the client nothing (D-59)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'DONE (Завершено): наша сторона нічого не винна клієнтові після розмови',
+      'DONE (Завершено): ні ми, ні інший виконавець (розробник, вендор, відділ) нічого не винні клієнтові після розмови',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'далі дію виконує сам клієнт (оплатити, приїхати, спробувати, передзвонити за потреби)',
@@ -95,6 +95,27 @@ describe('prompts', () => {
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       '«Організаційне» — для справ без продукту чи технічного питання',
+    );
+  });
+
+  it('sends a problem handed to another performer to TASK_ASSIGNED, not DONE (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо проблему передано іншому виконавцю — це TASK_ASSIGNED, не DONE',
+    );
+  });
+
+  it('keeps a ticket open when the client sends something we then act on (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо клієнт має щось надіслати чи показати, після чого ми самі маємо щось зробити (отримати документи й видати ключ, переглянути надісланий скріншот), ми винні — IN_PROGRESS',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'У DONE лишаються дії клієнта, після яких нашої роботи вже немає (оплатити, приїхати, спробувати)',
+    );
+  });
+
+  it('leaves the type «Ліцензія/оплата» to a matter that is about a licence or its payment (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      '«Ліцензія/оплата» — коли суть справи саме ліцензія чи її оплата',
     );
   });
 });
