@@ -10,6 +10,8 @@ export interface AnalyzeOptions {
   /** Take exactly these calls (internal ids) instead of the first `limit`. */
   ids?: number[];
   provider: LlmProvider;
+  /** How many times each call is analyzed (1-5, default 1). */
+  runs?: number;
   /** Also print the transcript and the new summaries (they are texts). */
   text: boolean;
   write: (line: string) => void;
@@ -60,6 +62,26 @@ const changedFields = (
   );
 };
 
+const valueOf = (result: Result, field: Field): string =>
+  field === 'products'
+    ? showProducts(result.products)
+    : show(
+        field === 'has_content'
+          ? result.hasContent
+          : field === 'status'
+            ? result.status
+            : result.type,
+      );
+
+// the fields in which the runs of one call gave different answers
+const differingFields = (results: Result[]): Field[] =>
+  FIELDS.filter(
+    (field) => new Set(results.map((r) => valueOf(r, field))).size > 1,
+  );
+
+const variants = (results: Result[], field: Field): string =>
+  [...new Set(results.map((r) => valueOf(r, field)))].sort().join('|');
+
 const bump = (counts: Map<string, number>, key: string): void => {
   counts.set(key, (counts.get(key) ?? 0) + 1);
 };
@@ -78,6 +100,7 @@ const histogram = (counts: Map<string, number>): string =>
 // phone, link, summary or transcript is even read (they are with `text`).
 export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   const { prisma, write } = options;
+  const runCount = options.runs ?? 1;
   const [rows, products, requestTypes] = await Promise.all([
     prisma.callTranscript.findMany({
       where: options.ids ? { callId: { in: options.ids } } : undefined,
@@ -91,6 +114,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
             hasContent: true,
             ticket: {
               select: {
+                id: true,
                 _count: { select: { calls: true } },
                 status: true,
                 requestType: { select: { name: true } },
@@ -112,13 +136,16 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   let ok = 0;
   let errors = 0;
   let skipped = 0;
+  let unstable = 0;
   let notCompared = 0;
   let totalMs = 0;
   const statuses = new Map<string, number>();
   const types = new Map<string, number>();
   const changes = new Map<Field, number>();
 
-  write(`model: ${options.model}; calls: ${rows.length}`);
+  write(
+    `model: ${options.model}; calls: ${rows.length}${runCount > 1 ? `; runs per call: ${runCount}` : ''}`,
+  );
   if (options.ids) {
     const found = new Set(rows.map((row) => row.callId));
     const missing = [...new Set(options.ids)]
@@ -136,8 +163,8 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   }
   for (const row of rows) {
     write('');
-    write(`=== call ${row.callId} ===`);
     const ticket = row.call.ticket;
+    write(`=== call ${row.callId}${ticket ? ` ticket ${ticket.id}` : ''} ===`);
     const stored: Result = {
       hasContent: row.call.hasContent,
       status: ticket?.status ?? null,
@@ -158,36 +185,67 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
       write('skipped: empty transcript (no LLM request)');
       continue;
     }
-    const started = performance.now();
-    let analysis: CallAnalysis;
-    try {
-      analysis = await options.provider.analyzeCall({
-        transcript: row.text,
-        candidates: [],
-        ...dictionaries,
-      });
-    } catch (error) {
-      errors += 1;
-      write(
-        `error: ${describeError(error)} (${Math.round(performance.now() - started)} ms)`,
-      );
-      continue;
+    // the runs go one after another; a failed run counts as an error and
+    // does not stop the rest
+    const runs: Array<{ analysis: CallAnalysis; fresh: Result; ms: number }> =
+      [];
+    for (let run = 0; run < runCount; run++) {
+      const started = performance.now();
+      let analysis: CallAnalysis;
+      try {
+        analysis = await options.provider.analyzeCall({
+          transcript: row.text,
+          candidates: [],
+          ...dictionaries,
+        });
+      } catch (error) {
+        errors += 1;
+        write(
+          `error: ${describeError(error)} (${Math.round(performance.now() - started)} ms)`,
+        );
+        continue;
+      }
+      const ms = Math.round(performance.now() - started);
+      ok += 1;
+      totalMs += ms;
+      // a call without content gives no ticket (D-23)
+      const fresh: Result = analysis.has_content
+        ? {
+            hasContent: true,
+            status: analysis.ticket_status,
+            type: analysis.request_type,
+            products: analysis.products,
+          }
+        : { hasContent: false, status: null, type: null, products: [] };
+      runs.push({ analysis, fresh, ms });
     }
-    const ms = Math.round(performance.now() - started);
-    ok += 1;
-    totalMs += ms;
-    // a call without content gives no ticket (D-23)
-    const fresh: Result = analysis.has_content
-      ? {
-          hasContent: true,
-          status: analysis.ticket_status,
-          type: analysis.request_type,
-          products: analysis.products,
-        }
-      : { hasContent: false, status: null, type: null, products: [] };
+    // everything below is about the first successful run
+    const first = runs[0];
+    if (!first) continue;
+    const { analysis, fresh, ms } = first;
     write(
       `new:    ${describe(fresh)}, is_technical=${analysis.is_technical} (${ms} ms)`,
     );
+    if (runCount > 1) {
+      const differs = differingFields(runs.map((run) => run.fresh));
+      if (differs.length === 0) {
+        write(`runs: ${runCount}, stable`);
+      } else {
+        unstable += 1;
+        write(`runs: ${runCount}, differs: ${differs.join(', ')}`);
+        write(
+          `variants: ${differs
+            .map(
+              (field) =>
+                `${field}: ${variants(
+                  runs.map((run) => run.fresh),
+                  field,
+                )}`,
+            )
+            .join('; ')}`,
+        );
+      }
+    }
     if (shared) notCompared += 1;
     const changed = changedFields(stored, fresh, shared);
     if (changed.length > 0) write(`changed: ${changed.join(', ')}`);
@@ -216,5 +274,17 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
     `changed: ${FIELDS.map((field) => `${field} ${changes.get(field) ?? 0}`).join(', ')}`,
   );
   write(`not compared (shared ticket): ${notCompared} calls`);
+  if (runCount > 1) write(`unstable calls: ${unstable}`);
   write(`mean time: ${ok ? `${Math.round(totalMs / ok)} ms` : '-'}`);
+}
+
+export const MAX_RUNS = 5;
+
+// --runs: digits only, 1..MAX_RUNS (every run is a paid request)
+export function parseRuns(text: string): number {
+  const value = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_RUNS) {
+    throw new Error(`--runs: expected an integer 1-${MAX_RUNS}, got "${text}"`);
+  }
+  return value;
 }
