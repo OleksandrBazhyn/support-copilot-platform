@@ -11,7 +11,7 @@ import {
   type TestDatabase,
 } from '../../test/support/test-database.js';
 import { OpenAiLlmProvider } from '../processing/openai.llm.provider.js';
-import { analyzeCalls } from './analyze-calls.js';
+import { analyzeCalls, parseRuns } from './analyze-calls.js';
 import { openReadonlyPrisma } from './compare-models.js';
 
 // fixtures: not a real key, phone or call
@@ -24,6 +24,7 @@ const NEW_TICKET_SUMMARY = 'маркер-суть-нового-зверненн�
 
 interface Reply {
   has_content: boolean;
+  is_technical?: boolean;
   ticket_status: string;
   products: string[];
   request_type: string | null;
@@ -41,7 +42,7 @@ const analysis = (reply: Reply) => ({
           text: JSON.stringify({
             has_content: reply.has_content,
             call_summary: CALL_SUMMARY,
-            is_technical: true,
+            is_technical: reply.is_technical ?? true,
             ticket_id: null,
             ticket_summary: NEW_TICKET_SUMMARY,
             ticket_status: reply.ticket_status,
@@ -60,7 +61,9 @@ describe('analyzeCalls', () => {
   let baseUrl: string;
   let requests: Array<{ model: string; input: string }>;
   // a marker inside a transcript -> the answer, or an HTTP error status
-  let replies: Map<string, Reply | number>;
+  // an array: the answers of the successive requests for that marker
+  let replies: Map<string, Reply | number | Array<Reply | number>>;
+  let served: Map<string, number>;
   let lines: string[];
   let productNames: string[];
   let typeNames: string[];
@@ -68,7 +71,12 @@ describe('analyzeCalls', () => {
   const provider = () =>
     new OpenAiLlmProvider({ baseUrl, key: KEY, model: MODEL });
   const run = (
-    options: { limit?: number; ids?: number[]; text?: boolean } = {},
+    options: {
+      limit?: number;
+      ids?: number[];
+      text?: boolean;
+      runs?: number;
+    } = {},
   ) =>
     analyzeCalls({
       prisma: db.prisma,
@@ -76,6 +84,7 @@ describe('analyzeCalls', () => {
       limit: options.limit ?? 20,
       ids: options.ids,
       provider: provider(),
+      runs: options.runs,
       text: options.text ?? false,
       write: (line) => lines.push(line),
     });
@@ -123,6 +132,7 @@ describe('analyzeCalls', () => {
     db = await createTestDatabase();
     requests = [];
     replies = new Map();
+    served = new Map();
     lines = [];
     productNames = (
       await db.prisma.product.findMany({ orderBy: { id: 'asc' } })
@@ -140,7 +150,13 @@ describe('analyzeCalls', () => {
         const found = [...replies].find(([marker]) =>
           parsed.input.includes(marker),
         );
-        const reply = found?.[1] ?? {
+        let answer = found?.[1];
+        if (found && Array.isArray(answer)) {
+          const n = served.get(found[0]) ?? 0;
+          served.set(found[0], n + 1);
+          answer = answer[Math.min(n, answer.length - 1)];
+        }
+        const reply = answer ?? {
           has_content: true,
           ticket_status: 'IN_PROGRESS',
           products: [],
@@ -498,5 +514,165 @@ describe('analyzeCalls', () => {
     }
 
     expect(dump()).toBe(before);
+  });
+
+  it('prints the ticket id next to the call id', async () => {
+    const ticket = await addTicket('DONE', typeNames[0]!, []);
+    const call = await addCall(1, 'маркер-1', {
+      hasContent: true,
+      ticketId: ticket.id,
+    });
+    const bare = await addCall(2, 'маркер-2');
+
+    await run();
+
+    expect(output()).toContain(`=== call ${call.id} ticket ${ticket.id} ===`);
+    expect(output()).toContain(`=== call ${bare.id} ===`);
+  });
+
+  describe('--runs', () => {
+    const reply = (status: string, type = typeNames[0]!): Reply => ({
+      has_content: true,
+      ticket_status: status,
+      products: [],
+      request_type: type,
+    });
+
+    it('makes one request per call and prints no runs line by default', async () => {
+      await addCall(1, 'маркер-1');
+
+      await run();
+
+      expect(requests).toHaveLength(1);
+      expect(output()).not.toContain('runs:');
+      expect(output()).not.toContain('unstable calls');
+    });
+
+    it('marks a call stable when all runs agree', async () => {
+      await addCall(1, 'маркер-1');
+      replies.set('маркер-1', reply('DONE'));
+
+      await run({ runs: 3 });
+
+      expect(requests).toHaveLength(3);
+      expect(output()).toContain('runs: 3, stable');
+      expect(output()).toContain('unstable calls: 0');
+    });
+
+    it('names the differing fields and their variants', async () => {
+      await addCall(1, 'маркер-1');
+      await addCall(2, 'маркер-2');
+      replies.set('маркер-1', [
+        reply('DONE', typeNames[0]!),
+        reply('IN_PROGRESS', typeNames[0]!),
+        reply('DONE', typeNames[1]!),
+      ]);
+      replies.set('маркер-2', reply('DONE'));
+
+      await run({ runs: 3 });
+
+      const text = output();
+      expect(requests).toHaveLength(6);
+      expect(text).toContain('runs: 3, differs: status, type');
+      expect(text).toContain(
+        `variants: status: DONE|IN_PROGRESS; type: ${[typeNames[0], typeNames[1]].sort().join('|')}`,
+      );
+      expect(text).toContain('runs: 3, stable');
+      expect(text).toContain('unstable calls: 1');
+      // the first run decides the new values and the histograms
+      expect(text).toContain('new statuses: DONE: 2');
+    });
+
+    it('sees different products in another order as the same', async () => {
+      await addCall(1, 'маркер-1');
+      replies.set('маркер-1', [
+        { ...reply('DONE'), products: [productNames[0]!, productNames[1]!] },
+        { ...reply('DONE'), products: [productNames[1]!, productNames[0]!] },
+      ]);
+
+      await run({ runs: 2 });
+
+      expect(output()).toContain('runs: 2, stable');
+    });
+
+    it('counts a failed run as an error and goes on', async () => {
+      await addCall(1, 'маркер-1');
+      await addCall(2, 'маркер-2');
+      replies.set('маркер-1', [reply('DONE'), 500, reply('DONE')]);
+
+      await run({ runs: 3 });
+
+      const text = output();
+      expect(requests).toHaveLength(6);
+      expect(text).toContain('calls: 2, runs ok 5, errors 1, skipped 0');
+      expect(text).toContain('run 2/3 error: LlmUnavailableError');
+      expect(text).toContain('runs: 3, stable');
+    });
+
+    it('does not call a call stable when fewer than two runs succeeded', async () => {
+      await addCall(1, 'маркер-1');
+      await addCall(2, 'маркер-2');
+      await addCall(3, 'маркер-3');
+      replies.set('маркер-1', [reply('DONE'), 500, 500]);
+      replies.set('маркер-2', [500, 500, 500]);
+      replies.set('маркер-3', [reply('DONE'), reply('IN_PROGRESS'), 500]);
+
+      await run({ runs: 3 });
+
+      const text = output();
+      expect(text).toContain('runs: 1 of 3 ok, not enough to compare');
+      expect(text).toContain('runs: 0 of 3 ok, not enough to compare');
+      // two of three agree on nothing: it is compared, not "not enough"
+      expect(text).toContain('runs: 2 of 3 ok, differs: status');
+      expect(text).not.toContain(', stable');
+      expect(text).toContain('unstable calls: 1');
+    });
+
+    it('calls two successful runs of three stable when they agree', async () => {
+      await addCall(1, 'маркер-1');
+      replies.set('маркер-1', [reply('DONE'), 500, reply('DONE')]);
+
+      await run({ runs: 3 });
+
+      expect(output()).toContain('runs: 2 of 3 ok, stable');
+    });
+
+    it('compares is_technical between the runs', async () => {
+      await addCall(1, 'маркер-1');
+      replies.set('маркер-1', [
+        { ...reply('DONE'), is_technical: true },
+        { ...reply('DONE'), is_technical: false },
+      ]);
+
+      await run({ runs: 2 });
+
+      expect(output()).toContain('runs: 2, differs: is_technical');
+      expect(output()).toContain('variants: is_technical: false|true');
+    });
+
+    it('does not prefix the error with the run number for one run', async () => {
+      await addCall(1, 'маркер-1');
+      replies.set('маркер-1', 500);
+
+      await run();
+
+      expect(output()).toContain('error: LlmUnavailableError');
+      expect(output()).not.toContain('run 1/1');
+      expect(output()).toContain('calls: 1, ok 0, errors 1, skipped 0');
+    });
+
+    it.each(['0', '6', '-1', '1.5', 'x', '', '0x2'])(
+      'rejects --runs %j',
+      (value) => {
+        expect(() => parseRuns(value)).toThrow('--runs');
+      },
+    );
+
+    it.each([
+      ['1', 1],
+      ['5', 5],
+    ])('accepts --runs %s', (value, expected) => {
+      expect(parseRuns(value)).toBe(expected);
+    });
   });
 });

@@ -27,9 +27,12 @@ describe('prompts', () => {
     expect(NOTE_INSTRUCTIONS).not.toContain('Розмова лише з подяки');
   });
 
-  it('closes a ticket when the question is solved in the call, no client confirmation needed (D-58)', () => {
+  it('closes a ticket when our side owes the client nothing (D-59)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      "DONE (Завершено): питання розв'язано під час розмови й нічого не лишилось зробити",
+      'DONE (Завершено): ні ми, ні інший виконавець (розробник, вендор, відділ) нічого не винні клієнтові після розмови',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'далі дію виконує сам клієнт (оплатити, приїхати, спробувати, передзвонити за потреби)',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'Явне підтвердження клієнта словами не потрібне',
@@ -39,9 +42,21 @@ describe('prompts', () => {
     );
   });
 
-  it('does not close a ticket whose result is still unknown (D-58)', () => {
+  it('does not keep a ticket open for an action of the client (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain(
+      'клієнт має надіслати чи спробувати щось і повідомити',
+    );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Якщо результат ще невідомий (клієнт піде перевіряти чи пробувати і сам не знає, чи допомогло), це не DONE.',
+      'Очікування дії клієнта (оплати, візиту, дзвінка, спроби) звернення відкритим не тримає',
+    );
+  });
+
+  it('keeps a promise to check or report as not DONE, and the client checking as DONE (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо ми обіцяли перевірити чи повідомити результат, це не DONE',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'клієнт сам піде перевіряти без нашої обіцянки — це його дія, DONE',
     );
   });
 
@@ -57,9 +72,9 @@ describe('prompts', () => {
     );
   });
 
-  it('keeps IN_PROGRESS for an explicitly unfinished action only (D-58)', () => {
+  it('keeps IN_PROGRESS for what we owe the client only (D-59)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'IN_PROGRESS (В роботі): лише коли розмова явно лишила незавершену дію',
+      'IN_PROGRESS (В роботі): лише коли ми щось винні клієнтові: обіцяли перевірити, передзвонити, надіслати рахунок, документ чи лист, а ще не зробили',
     );
   });
 
@@ -69,5 +84,38 @@ describe('prompts', () => {
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain('«Консультація»');
     expect(ANALYSIS_INSTRUCTIONS).toContain('«Видача/продовження КЕП»');
+  });
+
+  it('says a visit, an invoice or a payment do not define the type, the matter does (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Запис на візит, рахунок чи оплата самі тип не визначають: тип дає суть справи',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'видати КЕП — «Видача/продовження КЕП»',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      '«Організаційне» — для справ без продукту чи технічного питання',
+    );
+  });
+
+  it('sends a problem handed to another performer to TASK_ASSIGNED, not DONE (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо проблему передано іншому виконавцю — це TASK_ASSIGNED, не DONE',
+    );
+  });
+
+  it('keeps a ticket open when the client sends something we then act on (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо клієнт має щось надіслати чи показати, після чого ми самі маємо щось зробити (отримати документи й видати ключ, переглянути надісланий скріншот), ми винні — IN_PROGRESS',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'У DONE лишаються дії клієнта, після яких нашої роботи вже немає (оплатити, приїхати, спробувати)',
+    );
+  });
+
+  it('leaves the type «Ліцензія/оплата» to a matter that is about a licence or its payment (D-59)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      '«Ліцензія/оплата» — коли суть справи саме ліцензія чи її оплата',
+    );
   });
 });
