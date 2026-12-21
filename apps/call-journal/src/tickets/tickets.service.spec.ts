@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const CALL_AT = new Date('2026-03-20T10:00:00Z');
 const ago = (ms: number) => new Date(CALL_AT.getTime() - ms);
 
-describe('TicketsService.findCandidates (D-20, D-45)', () => {
+describe('TicketsService.findCandidates (D-20, D-60)', () => {
   let db: TestDatabase;
   let days: number;
   let service: TicketsService;
@@ -80,16 +80,20 @@ describe('TicketsService.findCandidates (D-20, D-45)', () => {
     TicketStatus.IN_PROGRESS,
     TicketStatus.TASK_ASSIGNED,
     TicketStatus.UNPROCESSED,
-  ])('returns a %s ticket', async (status) => {
+    TicketStatus.DONE,
+  ])('returns a %s ticket with its status', async (status) => {
     const t = await ticket(ago(DAY_MS), { status });
-    expect(await ids()).toEqual([t.id]);
+    expect(await service.findCandidates(PHONE, CALL_AT)).toMatchObject([
+      { id: t.id, status },
+    ]);
   });
 
-  it('never returns a DONE ticket, however recent (D-45)', async () => {
-    await ticket(ago(DAY_MS), { status: TicketStatus.DONE });
-    await ticket(ago(60 * 1000), { status: TicketStatus.DONE });
-    await ticket(ago(100 * DAY_MS), { status: TicketStatus.DONE });
-    expect(await ids()).toEqual([]);
+  it('returns a closed ticket within the window and skips a closed one outside it (D-60)', async () => {
+    const recent = await ticket(ago(DAY_MS), { status: TicketStatus.DONE });
+    await ticket(ago(15 * DAY_MS), { status: TicketStatus.DONE });
+    expect(await service.findCandidates(PHONE, CALL_AT)).toMatchObject([
+      { id: recent.id, status: TicketStatus.DONE },
+    ]);
   });
 
   it('skips tickets of another phone', async () => {

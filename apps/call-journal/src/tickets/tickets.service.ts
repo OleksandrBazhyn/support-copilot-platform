@@ -44,8 +44,9 @@ export class TicketsService {
   ) {}
 
   /**
-   * Open tickets of this phone that the call may belong to (D-20, D-45):
-   * not DONE, last call no older than TICKET_CANDIDATE_DAYS counted from the
+   * Tickets of this phone that the call may belong to (D-20, D-60): any
+   * status, closed ones too (the model decides whether it is the same matter),
+   * last call no older than TICKET_CANDIDATE_DAYS counted from the
    * call start (not from now: the queue may process a call late). The
    * boundary is inclusive; there is no upper bound. The caller passes a
    * normalized phone (as in `Call.phone`) and a valid date: a phone in another
@@ -61,7 +62,6 @@ export class TicketsService {
     const tickets = await this.prisma.ticket.findMany({
       where: {
         contact: phone,
-        status: { not: TicketStatus.DONE },
         lastCallAt: { gte: since },
       },
       orderBy: [{ lastCallAt: 'desc' }, { id: 'desc' }],
@@ -100,8 +100,9 @@ export class TicketsService {
    * Writes the result of a call with content to a ticket (D-20) and returns
    * the id of the ticket the call belongs to. Opens no transaction: it runs in
    * the caller's `tx`, so the ticket and the call's status change together
-   * (invariant 6). The ticket the LLM chose is updated; if it is gone, closed
-   * (D-45) or belongs to another phone, a new one is created. A name that is
+   * (invariant 6). The ticket the LLM chose is updated, a closed one too
+   * (D-60: `closedAt` is set or cleared by the new status); if it is gone or
+   * belongs to another phone, a new one is created. A name that is
    * not in the reference fails the whole transaction.
    */
   async apply(
@@ -117,11 +118,7 @@ export class TicketsService {
       analysis.ticket_id === null
         ? null
         : await tx.ticket.findUnique({ where: { id: analysis.ticket_id } });
-    if (
-      current &&
-      current.status !== TicketStatus.DONE &&
-      current.contact === phone
-    ) {
+    if (current && current.contact === phone) {
       await tx.ticket.update({
         where: { id: current.id },
         data: {
