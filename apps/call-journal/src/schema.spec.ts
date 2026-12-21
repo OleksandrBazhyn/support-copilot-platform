@@ -31,6 +31,8 @@ describe('database schema', () => {
         contact: '380000000001',
         summary: 'Тестове звернення',
         openedAt: new Date('2026-01-15T08:00:00Z'),
+        lastCallAt: new Date('2026-01-15T08:00:00Z'),
+        isTechnical: false,
       },
     });
 
