@@ -121,7 +121,7 @@ describe('ticket categories and candidate fields (D-20, D-21)', () => {
 
   it('clears the request type of a ticket when the type is deleted', async () => {
     const type = await db.prisma.requestType.findUniqueOrThrow({
-      where: { name: 'Помилка' },
+      where: { name: 'Помилка ПЗ' },
     });
     const ticket = await insertTicket(type.id);
 

@@ -71,7 +71,7 @@ describe('product and request type dictionaries', () => {
     });
 
     expect(types.map((t) => t.name)).toEqual([
-      'Помилка',
+      'Помилка ПЗ',
       'Встановлення/налаштування',
       'Консультація',
       'Видача/продовження КЕП',
@@ -89,7 +89,7 @@ describe('product and request type dictionaries', () => {
 
   it('rejects a request type with an existing name', async () => {
     await expect(
-      db.prisma.requestType.create({ data: { name: 'Помилка' } }),
+      db.prisma.requestType.create({ data: { name: 'Помилка ПЗ' } }),
     ).rejects.toMatchObject({ code: 'P2002' });
   });
 
