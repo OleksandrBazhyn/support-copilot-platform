@@ -1,0 +1,393 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+import type { AddressInfo } from 'node:net';
+import Database from 'better-sqlite3';
+import {
+  createTestDatabase,
+  type TestDatabase,
+} from '../../test/support/test-database.js';
+import { OpenAiLlmProvider } from '../processing/openai.llm.provider.js';
+import { analyzeCalls } from './analyze-calls.js';
+import { openReadonlyPrisma } from './compare-models.js';
+
+// fixtures: not a real key, phone or call
+const KEY = 'sk-fixture-q7Zr3Lm9Xv2Kd8Wn5Tb1Hc4Gs6Jy0Fp';
+const PHONE = '380000000001';
+const MODEL = 'fixture-model';
+const STORED_SUMMARY = 'маркер-збережена-суть';
+const CALL_SUMMARY = 'маркер-нотатка-дзвінка';
+const NEW_TICKET_SUMMARY = 'маркер-суть-нового-звернення';
+
+interface Reply {
+  has_content: boolean;
+  ticket_status: string;
+  products: string[];
+  request_type: string | null;
+}
+
+const analysis = (reply: Reply) => ({
+  status: 'completed',
+  incomplete_details: null,
+  output: [
+    {
+      type: 'message',
+      content: [
+        {
+          type: 'output_text',
+          text: JSON.stringify({
+            has_content: reply.has_content,
+            call_summary: CALL_SUMMARY,
+            is_technical: true,
+            ticket_id: null,
+            ticket_summary: NEW_TICKET_SUMMARY,
+            ticket_status: reply.ticket_status,
+            products: reply.products,
+            request_type: reply.request_type,
+          }),
+        },
+      ],
+    },
+  ],
+});
+
+describe('analyzeCalls', () => {
+  let db: TestDatabase;
+  let server: Server;
+  let baseUrl: string;
+  let requests: Array<{ model: string; input: string }>;
+  // a marker inside a transcript -> the answer, or an HTTP error status
+  let replies: Map<string, Reply | number>;
+  let lines: string[];
+  let productNames: string[];
+  let typeNames: string[];
+
+  const provider = () =>
+    new OpenAiLlmProvider({ baseUrl, key: KEY, model: MODEL });
+  const run = (
+    options: { limit?: number; ids?: number[]; text?: boolean } = {},
+  ) =>
+    analyzeCalls({
+      prisma: db.prisma,
+      model: MODEL,
+      limit: options.limit ?? 20,
+      ids: options.ids,
+      provider: provider(),
+      text: options.text ?? false,
+      write: (line) => lines.push(line),
+    });
+  const output = () => lines.join('\n');
+
+  const addCall = (
+    n: number,
+    text: string | null,
+    extra: { hasContent?: boolean; ticketId?: number } = {},
+  ) =>
+    db.prisma.call.create({
+      data: {
+        unitalkCallId: `100000000${n}`,
+        rawPayload: {},
+        phone: PHONE,
+        callSummary: STORED_SUMMARY,
+        ...extra,
+        ...(text === null ? {} : { transcript: { create: { text } } }),
+      },
+    });
+
+  const addTicket = (
+    status: 'IN_PROGRESS' | 'DONE',
+    type: string,
+    products: string[],
+  ) =>
+    db.prisma.ticket.create({
+      data: {
+        contact: PHONE,
+        summary: STORED_SUMMARY,
+        status,
+        openedAt: new Date(),
+        lastCallAt: new Date(),
+        isTechnical: false,
+        requestType: { connect: { name: type } },
+        products: {
+          create: products.map((name) => ({
+            product: { connect: { name } },
+          })),
+        },
+      },
+    });
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    requests = [];
+    replies = new Map();
+    lines = [];
+    productNames = (
+      await db.prisma.product.findMany({ orderBy: { id: 'asc' } })
+    ).map((p) => p.name);
+    typeNames = (
+      await db.prisma.requestType.findMany({ orderBy: { id: 'asc' } })
+    ).map((t) => t.name);
+    server = createServer((request: IncomingMessage, res: ServerResponse) => {
+      let body = '';
+      request.setEncoding('utf8');
+      request.on('data', (chunk: string) => (body += chunk));
+      request.on('end', () => {
+        const parsed = JSON.parse(body) as { model: string; input: string };
+        requests.push(parsed);
+        const found = [...replies].find(([marker]) =>
+          parsed.input.includes(marker),
+        );
+        const reply = found?.[1] ?? {
+          has_content: true,
+          ticket_status: 'IN_PROGRESS',
+          products: [],
+          request_type: null,
+        };
+        const status = typeof reply === 'number' ? reply : 200;
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(
+          typeof reply === 'number'
+            ? '{"error":"secret-answer-text"}'
+            : JSON.stringify(analysis(reply)),
+        );
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    await db.cleanup();
+  });
+
+  it('has the dictionaries to pick from', () => {
+    expect(productNames.length).toBeGreaterThanOrEqual(2);
+    expect(typeNames.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('prints no text of the calls, no summary, phone or key without --text', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-транскрипт', {
+      hasContent: true,
+      ticketId: ticket.id,
+    });
+
+    await run();
+
+    const text = output();
+    expect(text).toContain('=== call');
+    expect(text).not.toContain('маркер-транскрипт');
+    expect(text).not.toContain(CALL_SUMMARY);
+    expect(text).not.toContain(NEW_TICKET_SUMMARY);
+    expect(text).not.toContain(STORED_SUMMARY);
+    expect(text).not.toContain(PHONE);
+    expect(text).not.toContain('1000000001');
+    expect(text).not.toContain(KEY);
+  });
+
+  it('prints the transcript and the new summaries with --text, after a warning', async () => {
+    await addCall(1, 'маркер-транскрипт');
+
+    await run({ text: true });
+
+    const text = output();
+    expect(text).toContain('WARNING');
+    expect(text.indexOf('WARNING')).toBeLessThan(text.indexOf('=== call'));
+    expect(text).toContain('маркер-транскрипт');
+    expect(text).toContain(CALL_SUMMARY);
+    expect(text).toContain(NEW_TICKET_SUMMARY);
+    // what is stored stays unread even then
+    expect(text).not.toContain(STORED_SUMMARY);
+    expect(text).not.toContain(PHONE);
+  });
+
+  it('marks the changed status, type and products against the stored ticket', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+    replies.set('маркер-1', {
+      has_content: true,
+      ticket_status: 'DONE',
+      products: [productNames[1]!],
+      request_type: typeNames[1]!,
+    });
+
+    await run();
+
+    const text = output();
+    expect(text).toContain(
+      `stored: has_content=true, status=IN_PROGRESS, type=${typeNames[0]}, products=[${productNames[0]}]`,
+    );
+    expect(text).toContain(
+      `new:    has_content=true, status=DONE, type=${typeNames[1]}, products=[${productNames[1]}], is_technical=true`,
+    );
+    expect(text).toContain('changed: status, type, products');
+    expect(text).toContain(
+      'changed: has_content 0, status 1, type 1, products 1',
+    );
+  });
+
+  it('does not count the same products in another order as a change', async () => {
+    const ticket = await addTicket('DONE', typeNames[0]!, [
+      productNames[0]!,
+      productNames[1]!,
+    ]);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+    replies.set('маркер-1', {
+      has_content: true,
+      ticket_status: 'DONE',
+      products: [productNames[1]!, productNames[0]!],
+      request_type: typeNames[0]!,
+    });
+
+    await run();
+
+    expect(output()).not.toMatch(/^changed: [a-z_]+(, [a-z_]+)*$/m);
+    expect(output()).toContain(
+      'changed: has_content 0, status 0, type 0, products 0',
+    );
+  });
+
+  it('handles a call without a ticket', async () => {
+    await addCall(1, 'маркер-1');
+
+    await run();
+
+    expect(output()).toContain('stored: no ticket, has_content=none');
+    expect(output()).toContain('new:    has_content=true');
+  });
+
+  it('skips an empty transcript without a request', async () => {
+    const empty = await addCall(1, ' \n\t ');
+
+    await run();
+
+    expect(requests).toHaveLength(0);
+    expect(output()).toContain(`call ${empty.id}`);
+    expect(output()).toContain('skipped: empty transcript');
+    expect(output()).toContain('ok 0, errors 0, skipped 1');
+  });
+
+  it('goes on after an error of the model and counts it', async () => {
+    await addCall(1, 'маркер-1');
+    await addCall(2, 'маркер-2');
+    await addCall(3, 'маркер-3');
+    replies.set('маркер-1', 400);
+    replies.set('маркер-2', 500);
+
+    await run();
+
+    const text = output();
+    expect(requests).toHaveLength(3);
+    expect(text).toContain('error: ProcessingError: llm: HTTP 400');
+    expect(text).toContain(
+      'error: LlmUnavailableError: llm: unavailable, HTTP 500',
+    );
+    expect(text).not.toContain('secret-answer-text');
+    expect(text).toContain('calls: 3, ok 1, errors 2, skipped 0');
+    expect(text).toMatch(/mean time: \d+ ms/);
+  });
+
+  it('counts the new statuses and types', async () => {
+    await addCall(1, 'маркер-1');
+    await addCall(2, 'маркер-2');
+    replies.set('маркер-1', {
+      has_content: true,
+      ticket_status: 'DONE',
+      products: [],
+      request_type: typeNames[0]!,
+    });
+
+    await run();
+
+    expect(output()).toContain('new statuses: DONE: 1, IN_PROGRESS: 1');
+    expect(output()).toContain(`${typeNames[0]}: 1`);
+    expect(output()).toContain('none: 1');
+  });
+
+  it('takes the first calls with a transcript by id, up to the limit', async () => {
+    const first = await addCall(1, 'маркер-1');
+    await addCall(2, null);
+    const third = await addCall(3, 'маркер-3');
+    await addCall(4, 'маркер-4');
+
+    await run({ limit: 2 });
+
+    expect(output()).toContain(`call ${first.id} `);
+    expect(output()).toContain(`call ${third.id} `);
+    expect(requests).toHaveLength(2);
+    expect(requests.some((r) => r.input.includes('маркер-4'))).toBe(false);
+  });
+
+  it('takes the named calls when ids are given', async () => {
+    await addCall(1, 'маркер-1');
+    const second = await addCall(2, 'маркер-2');
+
+    await run({ ids: [second.id], limit: 1 });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.input).toContain('маркер-2');
+  });
+
+  it('sends no candidates and the dictionaries of the database', async () => {
+    await addCall(1, 'маркер-1');
+
+    await run();
+
+    const { input, model } = requests[0]!;
+    expect(model).toBe(MODEL);
+    expect(input).toContain('Кандидати (звернення цього клієнта):\nнемає');
+    for (const name of [...productNames, ...typeNames]) {
+      expect(input).toContain(name);
+    }
+    expect(input).toContain('маркер-1');
+  });
+
+  it('does not change the database', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+    const dump = () => {
+      const raw = new Database(db.file, { readonly: true });
+      try {
+        return JSON.stringify(
+          ['calls', 'call_transcripts', 'tickets', 'ticket_products'].map(
+            (table) => raw.prepare(`SELECT * FROM ${table}`).all(),
+          ),
+        );
+      } finally {
+        raw.close();
+      }
+    };
+    const before = dump();
+    const readonly = openReadonlyPrisma(db.file);
+    try {
+      await analyzeCalls({
+        prisma: readonly,
+        model: MODEL,
+        limit: 20,
+        provider: provider(),
+        text: true,
+        write: () => undefined,
+      });
+      // the connection itself cannot write
+      await expect(
+        readonly.call.updateMany({ data: { attempts: 9 } }),
+      ).rejects.toThrow();
+      await expect(readonly.ticket.deleteMany({})).rejects.toThrow();
+    } finally {
+      await readonly.$disconnect();
+    }
+
+    expect(dump()).toBe(before);
+  });
+});

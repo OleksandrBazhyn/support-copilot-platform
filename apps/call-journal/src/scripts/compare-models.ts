@@ -24,7 +24,7 @@ interface Tally {
 
 // The messages of our own errors are safe (they hold no key, text or address,
 // see the adapter); the message of any other error is not known to be.
-const describeError = (error: unknown): string =>
+export const describeError = (error: unknown): string =>
   error instanceof ProcessingError
     ? `${error.constructor.name}: ${error.message}`
     : error instanceof Error
