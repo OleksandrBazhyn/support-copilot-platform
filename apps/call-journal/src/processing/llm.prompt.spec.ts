@@ -292,14 +292,15 @@ describe('prompts', () => {
         'Нове звернення (ticket_id = null): поверни порожній рядок',
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain(
-        'склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-2 речення (до 250 символів) простою мовою для всіх колег у хронологічному порядку',
+        'склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-3 речення (до 300 символів) простою мовою для всіх колег за схемою «питання → що зроблено → результат на зараз» у хронологічному порядку',
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain('чого не сказано — не додавай');
       expect(ANALYSIS_INSTRUCTIONS).not.toContain('3-5 речень');
-      expect(NOTE_INSTRUCTIONS).toContain('1-2 короткі речення');
+      expect(NOTE_INSTRUCTIONS).toContain('1-3 короткі речення');
       expect(NOTE_INSTRUCTIONS).toContain(
-        'Не пиши пояснень причин, порад, цін і сум',
+        '«питання → що зроблено → результат»',
       );
+      expect(NOTE_INSTRUCTIONS).toContain('Не пиши обіцянок і планів');
     });
 
     it('asks for plain words a salesperson understands, without technical details', () => {
