@@ -30,6 +30,13 @@ export const envSchema = z.object({
   // how many days back a call looks for a ticket to join (D-20); counted from
   // the call's start, not from now
   TICKET_CANDIDATE_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+  // calls shorter than this many seconds are skipped, not transcribed: Uspacy
+  // answers 500 for a 1 s record and the call would repeat forever (D-52).
+  // 0 turns the check off; an unknown duration is never skipped
+  MIN_TRANSCRIBE_SEC: z.preprocess(
+    blankToUndefined,
+    z.coerce.number().int().min(0).default(3),
+  ),
   // false: calls are accepted and queued, but the worker leaves them pending
   PROCESSING_ENABLED: z.stringbool().default(true),
   // the Uspacy gateway; both are needed while PROCESSING_ENABLED is true:

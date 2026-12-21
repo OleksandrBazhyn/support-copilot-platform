@@ -28,6 +28,7 @@ describe('validateEnv', () => {
       HOST: '127.0.0.1',
       BACKUP_KEEP: 14,
       TICKET_CANDIDATE_DAYS: 14,
+      MIN_TRANSCRIBE_SEC: 3,
       PROCESSING_ENABLED: true,
     });
   });
@@ -220,6 +221,7 @@ describe('envSchema', () => {
       OPERATOR_EXTENSIONS: ['4550', '4551'],
       BACKUP_KEEP: 14,
       TICKET_CANDIDATE_DAYS: 14,
+      MIN_TRANSCRIBE_SEC: 3,
       PROCESSING_ENABLED: true,
     });
   });
@@ -285,4 +287,23 @@ describe('TICKET_CANDIDATE_DAYS', () => {
       expect(() => parse(value)).toThrow(/TICKET_CANDIDATE_DAYS/);
     },
   );
+});
+
+describe('MIN_TRANSCRIBE_SEC', () => {
+  const parse = (value?: string) =>
+    validateEnv({ ...required, MIN_TRANSCRIBE_SEC: value }).MIN_TRANSCRIBE_SEC;
+
+  it('skips calls shorter than 3 s unless told otherwise (D-52)', () => {
+    expect(parse(undefined)).toBe(3);
+    expect(parse('')).toBe(3);
+  });
+
+  it('accepts a whole number of seconds, 0 included', () => {
+    expect(parse('0')).toBe(0);
+    expect(parse('10')).toBe(10);
+  });
+
+  it.each(['-1', '1.5', 'many'])('rejects MIN_TRANSCRIBE_SEC=%j', (value) => {
+    expect(() => parse(value)).toThrow(/MIN_TRANSCRIBE_SEC/);
+  });
 });

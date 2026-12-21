@@ -95,7 +95,10 @@ export class ProcessingService implements OnModuleInit {
   private async process(call: Call): Promise<void> {
     const id = `call ${call.unitalkCallId}`;
     try {
-      if (call.durationSec === 0) {
+      const minSec = this.config.get('MIN_TRANSCRIBE_SEC', { infer: true });
+      // an unknown duration (null) is not skipped; too short: the gateway
+      // would answer 503 for ever (D-52)
+      if (call.durationSec !== null && call.durationSec < minSec) {
         await this.callsService.skip(call, 'no conversation');
         this.logger.log(`${id}: skipped (no conversation)`);
         return;

@@ -51,7 +51,12 @@ describe('ProcessingService', () => {
     new ProcessingService(
       callsService as unknown as CallsService,
       {
-        get: (key: string) => (key === 'PROCESSING_ENABLED' ? true : ['4550']),
+        get: (key: string) =>
+          key === 'PROCESSING_ENABLED'
+            ? true
+            : key === 'MIN_TRANSCRIBE_SEC'
+              ? 3
+              : ['4550'],
       } as unknown as ConfigService<Env, true>,
       transcriber,
       llm,
@@ -101,15 +106,46 @@ describe('ProcessingService', () => {
     expect(callsService.retryLater).toHaveBeenCalledTimes(1);
   });
 
-  it('skips a call without a conversation', async () => {
+  it.each([0, 1, 2])(
+    'skips a call of %i s: shorter than MIN_TRANSCRIBE_SEC (D-52)',
+    async (durationSec) => {
+      callsService.claimNext.mockResolvedValue(
+        Object.assign({}, call, { durationSec }),
+      );
+
+      await create().tick();
+
+      expect(callsService.skip).toHaveBeenCalledWith(
+        expect.anything(),
+        'no conversation',
+      );
+      expect(transcriber.transcribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([3, 4, 600])(
+    'transcribes a call of %i s: at or above MIN_TRANSCRIBE_SEC',
+    async (durationSec) => {
+      callsService.claimNext.mockResolvedValue(
+        Object.assign({}, call, { durationSec }),
+      );
+
+      await create().tick();
+
+      expect(callsService.skip).not.toHaveBeenCalled();
+      expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('transcribes a call of unknown duration', async () => {
     callsService.claimNext.mockResolvedValue(
-      Object.assign({}, call, { durationSec: 0 }),
+      Object.assign({}, call, { durationSec: null }),
     );
 
     await create().tick();
 
-    expect(callsService.skip).toHaveBeenCalled();
-    expect(transcriber.transcribe).not.toHaveBeenCalled();
+    expect(callsService.skip).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
   });
 
   it('does not count an attempt while the transcriber is unavailable', async () => {

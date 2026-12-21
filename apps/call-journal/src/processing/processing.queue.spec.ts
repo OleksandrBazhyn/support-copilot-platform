@@ -56,7 +56,9 @@ describe('ProcessingService queue (TEL-4.2)', () => {
           ? true
           : key === 'TICKET_CANDIDATE_DAYS'
             ? 14
-            : ['4550'],
+            : key === 'MIN_TRANSCRIBE_SEC'
+              ? 3
+              : ['4550'],
     } as unknown as ConfigService<Env, true>;
     const tickets = new TicketsService(prisma, config);
     service = new ProcessingService(
@@ -194,6 +196,21 @@ describe('ProcessingService queue (TEL-4.2)', () => {
       expect(llm.analyzeCall).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('skips a pending call shorter than the threshold, so it does not block the next call of the phone (D-52, D-22)', async () => {
+    await insert('short', new Date('2026-01-15T09:00:00Z'), { durationSec: 1 });
+    await insert('long', new Date('2026-01-15T10:00:00Z'), { durationSec: 60 });
+
+    await service.tick();
+
+    expect(await statusOf('short')).toBe(ProcStatus.SKIPPED);
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
+
+    await service.tick();
+
+    expect(await statusOf('long')).toBe(ProcStatus.TRANSCRIBED);
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+  });
 
   describe('calls of one phone (D-22, D-20)', () => {
     const ready = async (
