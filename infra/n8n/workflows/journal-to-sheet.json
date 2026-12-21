@@ -6,8 +6,8 @@
         "rule": {
           "interval": [
             {
-              "field": "minutes",
-              "minutesInterval": 10
+              "field": "cronExpression",
+              "expression": "*/10 9-19 * * 1-5"
             }
           ]
         }
@@ -42,7 +42,7 @@
           "parameters": [
             {
               "name": "updatedSince",
-              "value": "2026-12-20T22:00:00Z"
+              "value": "={{ $now.minus({ days: 3 }).toUTC().toISO() }}"
             }
           ]
         },
@@ -318,5 +318,9 @@
   "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
   }
 }
