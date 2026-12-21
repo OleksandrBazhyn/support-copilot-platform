@@ -15,6 +15,8 @@ export interface ResetOptions {
   dbPath: string;
   /** false: only the report (dry run). */
   apply: boolean;
+  /** 12 digits: reset only this number (tickets and calls); omitted: all. */
+  phone?: string;
   /** How many copies of the `pre-reset` kind to keep. */
   keep: number;
   write: (line: string) => void;
@@ -36,23 +38,41 @@ interface Counts {
 }
 
 const BUSY = ['SUMMARIZING', 'TRANSCRIBING'] as const;
+const PHONE_RE = /^\d{12}$/;
 
-async function count(prisma: ResetOptions['prisma']): Promise<Counts> {
+async function count(
+  prisma: ResetOptions['prisma'],
+  phone?: string,
+): Promise<Counts> {
+  const ticketWhere = phone ? { contact: phone } : {};
+  const callWhere = phone ? { phone } : {};
   const [tickets, ticketsByStatus, ticketProducts, callsByStatus] =
     await Promise.all([
-      prisma.ticket.count(),
-      prisma.ticket.groupBy({ by: ['status'], _count: { _all: true } }),
-      prisma.ticketProduct.count(),
-      prisma.call.groupBy({ by: ['procStatus'], _count: { _all: true } }),
+      prisma.ticket.count({ where: ticketWhere }),
+      prisma.ticket.groupBy({
+        by: ['status'],
+        where: ticketWhere,
+        _count: { _all: true },
+      }),
+      prisma.ticketProduct.count({
+        where: phone ? { ticket: { contact: phone } } : {},
+      }),
+      prisma.call.groupBy({
+        by: ['procStatus'],
+        where: callWhere,
+        _count: { _all: true },
+      }),
     ]);
   const [toRequeue, doneWithoutTranscript, busy] = await Promise.all([
     prisma.call.count({
-      where: { procStatus: 'DONE', transcript: { isNot: null } },
+      where: { ...callWhere, procStatus: 'DONE', transcript: { isNot: null } },
     }),
     prisma.call.count({
-      where: { procStatus: 'DONE', transcript: { is: null } },
+      where: { ...callWhere, procStatus: 'DONE', transcript: { is: null } },
     }),
-    prisma.call.count({ where: { procStatus: { in: [...BUSY] } } }),
+    prisma.call.count({
+      where: { ...callWhere, procStatus: { in: [...BUSY] } },
+    }),
   ]);
   const byKey = (rows: [string, number][]) =>
     rows.sort(([a], [b]) => a.localeCompare(b));
@@ -74,24 +94,45 @@ async function count(prisma: ResetOptions['prisma']): Promise<Counts> {
 // Same SQL as in D-24 plus the ticket link; only `done` calls that have a
 // transcript. Tickets go first: `ticket_products` cascade, `calls.ticket_id`
 // is set to NULL by the foreign key, and is cleared explicitly anyway.
-function applyReset(dbPath: string): { tickets: number; calls: number } {
+// With `phone` every statement is limited to that number.
+function applyReset(
+  dbPath: string,
+  phone?: string,
+): { tickets: number; calls: number } {
+  const args = phone ? [phone] : [];
+  const callOf = phone ? ' AND phone = ?' : '';
+  const ticketsOf = phone ? ' WHERE contact = ?' : '';
   const db = new Database(dbPath, { fileMustExist: true });
   try {
     return db.transaction(() => {
       // checked again inside the transaction: the first check was earlier
       const busy = db
         .prepare(
-          `SELECT COUNT(*) AS n FROM calls WHERE proc_status IN ('summarizing', 'transcribing')`,
+          `SELECT COUNT(*) AS n FROM calls WHERE proc_status IN ('summarizing', 'transcribing')${callOf}`,
         )
-        .get() as { n: number };
+        .get(...args) as { n: number };
       if (busy.n) {
         throw new ResetRefusedError(
           `${busy.n} calls are being processed, nothing changed`,
         );
       }
-      db.prepare('DELETE FROM ticket_products').run();
-      const tickets = db.prepare('DELETE FROM tickets').run().changes;
-      db.prepare('UPDATE calls SET ticket_id = NULL').run();
+      // calls first: the ones of this number or linked to its tickets
+      if (phone) {
+        db.prepare(
+          `UPDATE calls SET ticket_id = NULL
+           WHERE phone = ? OR ticket_id IN (SELECT id FROM tickets WHERE contact = ?)`,
+        ).run(phone, phone);
+        db.prepare(
+          `DELETE FROM ticket_products
+           WHERE ticket_id IN (SELECT id FROM tickets WHERE contact = ?)`,
+        ).run(phone);
+      } else {
+        db.prepare('UPDATE calls SET ticket_id = NULL').run();
+        db.prepare('DELETE FROM ticket_products').run();
+      }
+      const tickets = db
+        .prepare(`DELETE FROM tickets${ticketsOf}`)
+        .run(...args).changes;
       const calls = db
         .prepare(
           `UPDATE calls
@@ -106,9 +147,9 @@ function applyReset(dbPath: string): { tickets: number; calls: number } {
                processing_started_at = NULL,
                ticket_id = NULL
            WHERE proc_status = 'done'
-             AND id IN (SELECT call_id FROM call_transcripts)`,
+             AND id IN (SELECT call_id FROM call_transcripts)${callOf}`,
         )
-        .run().changes;
+        .run(...args).changes;
       return { tickets, calls };
     })();
   } finally {
@@ -121,9 +162,14 @@ function applyReset(dbPath: string): { tickets: number; calls: number } {
  * then does it in one transaction. Prints only numbers: no text, phone or link.
  */
 export async function resetTickets(options: ResetOptions): Promise<void> {
-  const { write } = options;
-  const c = await count(options.prisma);
+  const { write, phone } = options;
+  if (phone !== undefined && !PHONE_RE.test(phone)) {
+    throw new ResetRefusedError('phone must be 12 digits, nothing changed');
+  }
+  const c = await count(options.prisma, phone);
 
+  // the number itself is never printed
+  if (phone) write('phone: filtered');
   const row = (label: string, value: number) => write(`${label}: ${value}`);
   const parts = (rows: [string, number][]) =>
     rows.length ? rows.map(([k, n]) => `${k}=${n}`).join(', ') : 'none';
@@ -151,7 +197,7 @@ export async function resetTickets(options: ResetOptions): Promise<void> {
   if (!file) throw new Error('no database to copy, nothing changed');
   write(`backup saved: ${file}`);
 
-  const done = applyReset(options.dbPath);
+  const done = applyReset(options.dbPath, phone);
   write(`deleted tickets: ${done.tickets}`);
   write(`calls returned to transcribed: ${done.calls}`);
   write('start the app: npm run compose -- up -d call-journal');
