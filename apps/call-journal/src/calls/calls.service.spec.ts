@@ -827,6 +827,22 @@ describe('CallsService queue', () => {
         });
       });
 
+      it('keeps closed_at equal to last_call_at when a call processed out of order closes the ticket (D-22, D-60)', async () => {
+        const open = await existing({ lastCallAt: minutes(-10) });
+        const call = await claim('one', { startedAt: minutes(-60) });
+
+        await service.finish(call, {
+          ...note,
+          ticket_id: open.id,
+          ticket_status: 'DONE',
+        });
+
+        await expect(ticketOf(open.id)).resolves.toMatchObject({
+          lastCallAt: minutes(-10),
+          closedAt: minutes(-10),
+        });
+      });
+
       it('creates a ticket already closed when the first call ends it', async () => {
         const call = await claim('one', { startedAt: minutes(-30) });
 
@@ -861,7 +877,58 @@ describe('CallsService queue', () => {
         expect(await idOf('one')).not.toBe(999);
       });
 
-      it('creates a new ticket after the old one was closed and leaves the closed one as it is (D-45)', async () => {
+      it('appends a call on the same matter to a closed ticket and keeps it closed (D-60)', async () => {
+        const closed = await existing({
+          status: TicketStatus.DONE,
+          closedAt: minutes(-100),
+          updatedAt: minutes(-100),
+        });
+        const call = await claim('one', { startedAt: minutes(-30) });
+
+        await service.finish(
+          call,
+          {
+            ...note,
+            ticket_id: closed.id,
+            ticket_summary: 'Суть після повторного дзвінка',
+            ticket_status: 'DONE',
+          },
+          now,
+        );
+
+        expect(await idOf('one')).toBe(closed.id);
+        await expect(db.prisma.ticket.count()).resolves.toBe(1);
+        await expect(ticketOf(closed.id)).resolves.toMatchObject({
+          summary: 'Суть після повторного дзвінка',
+          status: TicketStatus.DONE,
+          closedAt: minutes(-30),
+          updatedAt: now,
+          lastCallAt: minutes(-30),
+          openedAt: minutes(-120),
+        });
+      });
+
+      it('reopens a closed ticket and clears closed_at when the model says it is not done (D-60)', async () => {
+        const closed = await existing({
+          status: TicketStatus.DONE,
+          closedAt: minutes(-100),
+        });
+        const call = await claim();
+
+        await service.finish(call, {
+          ...note,
+          ticket_id: closed.id,
+          ticket_status: 'TASK_ASSIGNED',
+        });
+
+        expect(await idOf('one')).toBe(closed.id);
+        await expect(ticketOf(closed.id)).resolves.toMatchObject({
+          status: TicketStatus.TASK_ASSIGNED,
+          closedAt: null,
+        });
+      });
+
+      it('creates a new ticket for a new matter and leaves the closed one as it is (D-60)', async () => {
         const closed = await existing({
           status: TicketStatus.DONE,
           closedAt: minutes(-100),
@@ -869,7 +936,7 @@ describe('CallsService queue', () => {
         });
         const call = await claim();
 
-        await service.finish(call, { ...note, ticket_id: closed.id }, now);
+        await service.finish(call, { ...note, ticket_id: null }, now);
 
         expect(await idOf('one')).not.toBe(closed.id);
         await expect(db.prisma.ticket.count()).resolves.toBe(2);
@@ -879,6 +946,23 @@ describe('CallsService queue', () => {
           closedAt: minutes(-100),
           updatedAt: minutes(-100),
           lastCallAt: minutes(-120),
+        });
+      });
+
+      it('creates a new ticket instead of changing a closed one of another phone (D-60)', async () => {
+        const foreign = await existing({
+          contact: '380000000002',
+          status: TicketStatus.DONE,
+          closedAt: minutes(-100),
+        });
+        const call = await claim();
+
+        await service.finish(call, { ...note, ticket_id: foreign.id });
+
+        expect(await idOf('one')).not.toBe(foreign.id);
+        await expect(ticketOf(foreign.id)).resolves.toMatchObject({
+          summary: 'Старе звернення',
+          closedAt: minutes(-100),
         });
       });
 

@@ -474,6 +474,9 @@ describe('analyzeCalls', () => {
       expect(input).toContain(name);
     }
     expect(input).toContain('маркер-1');
+    expect(output()).toContain(
+      'no candidate tickets are given: matching with an existing ticket (open or closed) is not checked',
+    );
   });
 
   it('does not change the database', async () => {
