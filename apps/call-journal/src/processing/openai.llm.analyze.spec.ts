@@ -10,6 +10,7 @@ import {
   LlmUnavailableError,
   ProcessingError,
 } from './processing.errors.js';
+import { ANALYSIS_INSTRUCTIONS, NOTE_INSTRUCTIONS } from './llm.prompt.js';
 import { OpenAiLlmProvider } from './openai.llm.provider.js';
 import type { CallAnalysisInput } from './llm.provider.js';
 
@@ -195,6 +196,25 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
       ]);
       expect(JSON.stringify(schema)).not.toMatch(
         /allOf|oneOf|"not"|"if"|anyOf/,
+      );
+    });
+
+    it('sends the analysis prompt for analyzeCall and the note prompt for writeNote', async () => {
+      const note = {
+        has_content: true,
+        call_summary: SUMMARY,
+        is_technical: false,
+      };
+      answers = [reply(200, completed(analysis)), reply(200, completed(note))];
+
+      await provider().analyzeCall(input);
+      await provider().writeNote(TRANSCRIPT);
+
+      expect(JSON.parse(received[0]!.body).instructions).toBe(
+        ANALYSIS_INSTRUCTIONS,
+      );
+      expect(JSON.parse(received[1]!.body).instructions).toBe(
+        NOTE_INSTRUCTIONS,
       );
     });
 
