@@ -21,7 +21,8 @@ cp apps/call-journal/.env.example apps/call-journal/.env
 [.env.example](.env.example). Для обробки дзвінків потрібен ключ шлюзу
 (`USPACY_GATEWAY_KEY`): шлюз налаштовується в
 [../uspacy-gateway/README.md](../uspacy-gateway/README.md). Для нотаток потрібні
-`OPENAI_API_KEY` і `OPENAI_MODEL`. Файл `.env` і папка `data/` не потрапляють у git.
+`OPENAI_API_KEY` і `OPENAI_MODEL`. Для n8n потрібен `N8N_API_KEY` (≥ 32 символи,
+`openssl rand -hex 32`): його n8n шле в заголовку `X-API-Key`. Файл `.env` і папка `data/` не потрапляють у git.
 
 ## Щоденний запуск (без Whisper)
 
@@ -237,6 +238,19 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
 Стан Whisper на `status` не впливає: він запасний. Uspacy тут немає (D-26).
 Маршрут не відкритий через тунель (назовні йде лише `/webhook/*`) і доступний
 тільки з цього комп'ютера й з мережі compose.
+
+## `GET /api/tickets`
+
+Для n8n (D-1): лише з заголовком `X-API-Key: <N8N_API_KEY>`, без нього або з
+невірним ключем — 401 `{ "error": "unauthorized" }`. Назовні через тунель не
+відкритий. Query-фільтри:
+
+- `status` — `IN_PROGRESS`, `TASK_ASSIGNED`, `DONE` або `UNPROCESSED`;
+- `updatedSince` — ISO 8601 **з часовим поясом** (`2026-01-15T10:00:00Z`);
+  повертає звернення з `updatedAt >= updatedSince`.
+
+Невалідне значення — 400 `{ "error": "..." }`. Сортування: `updatedAt` за
+зростанням, потім `id`. Транскриптів і посилань на записи у відповіді немає.
 
 ## Розробка
 
