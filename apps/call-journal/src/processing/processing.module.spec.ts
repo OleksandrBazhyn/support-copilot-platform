@@ -110,6 +110,14 @@ describe('createCompanies', () => {
     ).toBeInstanceOf(GatewayCompaniesProvider);
   });
 
+  it('without the gateway but with Whisper the list is empty, no error', async () => {
+    await expect(
+      build({
+        WHISPER_URL: 'http://whisper.example.test:8000',
+      }).companiesByPhone('380000000001'),
+    ).resolves.toEqual([]);
+  });
+
   it('is built without the settings (processing off), and a call then fails', async () => {
     await expect(build({}).companiesByPhone('380000000001')).rejects.toThrow(
       'gateway is not configured',

@@ -34,12 +34,21 @@ const noCompanies: CompaniesProvider = {
     Promise.reject(new ProcessingError('gateway is not configured')),
 };
 
+// the company is optional (D-62): where Whisper is the spare transcriber, a
+// missing gateway means no companies, not an error
+const withoutCompanies: CompaniesProvider = {
+  companiesByPhone: () => Promise.resolve([]),
+};
+
 export const createCompanies = (
   config: ConfigService<Env, true>,
 ): CompaniesProvider => {
   const url = config.get('USPACY_GATEWAY_URL', { infer: true });
   const key = config.get('USPACY_GATEWAY_KEY', { infer: true });
-  return url && key ? new GatewayCompaniesProvider({ url, key }) : noCompanies;
+  if (url && key) return new GatewayCompaniesProvider({ url, key });
+  return config.get('WHISPER_URL', { infer: true })
+    ? withoutCompanies
+    : noCompanies;
 };
 
 // Whisper is a spare: without WHISPER_URL it is off (D-12)

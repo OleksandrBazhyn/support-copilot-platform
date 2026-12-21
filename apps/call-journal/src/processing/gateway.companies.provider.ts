@@ -11,21 +11,24 @@ import {
 // without headers are never reached).
 const TIMEOUT_MS = 40 * 1000;
 
-// the form of the answer (D-61): anything else is an unexpected answer
-const answerSchema = z.object({
-  companies: z
-    .array(
-      z.object({
-        title: z.string(),
-        edrpou: z
-          .string()
-          .regex(/^(\d{8}|\d{10})$/)
-          .nullable(),
-      }),
-    )
-    .max(20),
-  source: z.enum(['contact', 'company', 'lead', 'none']),
-});
+const MAX_COMPANIES = 20;
+const EDRPOU = /^(\d{8}|\d{10})$/;
+
+// Only the general form is strict (D-61); one bad company does not cost the
+// others: a bad code becomes null, a company without a title is skipped.
+const answerSchema = z.object({ companies: z.array(z.unknown()) });
+const titleSchema = z.string().trim().min(1);
+
+const optionOf = (item: unknown): CompanyOption | null => {
+  const { title, edrpou } = z
+    .object({ title: z.unknown().optional(), edrpou: z.unknown().optional() })
+    .catch({ title: undefined, edrpou: undefined })
+    .parse(item);
+  const name = titleSchema.safeParse(title);
+  if (!name.success) return null;
+  const code = typeof edrpou === 'string' ? edrpou.trim() : '';
+  return { title: name.data, edrpou: EDRPOU.test(code) ? code : null };
+};
 
 // the code is read only to choose an error: nothing the gateway sends can end
 // up in our messages
@@ -83,20 +86,25 @@ export class GatewayCompaniesProvider implements CompaniesProvider {
 
   private companiesOf(body: string): CompanyOption[] {
     try {
-      return answerSchema.parse(JSON.parse(body)).companies;
+      return answerSchema
+        .parse(JSON.parse(body))
+        .companies.map(optionOf)
+        .filter((company) => company !== null)
+        .slice(0, MAX_COMPANIES);
     } catch {
       // a parser message may quote the answer
       throw new ProcessingError('gateway: unexpected answer');
     }
   }
 
-  // Unavailable waits without an attempt (D-11); a rejected key is a setup
-  // fault of ours that the owner fixes, so the call waits as well; a login
-  // Uspacy refused or a changed Uspacy answer count as attempts (D-62).
+  // Unavailable waits without an attempt (D-11). A rejected key is a setup
+  // fault: it counts as an attempt, so after three the call is `failed` and
+  // visible instead of silently stopping the whole queue; so do a login Uspacy
+  // refused and a changed Uspacy answer (D-62).
   private errorFor(status: number, body: string): ProcessingError {
     const code = this.codeOf(body);
     if (code === 'unauthorized' || status === 401) {
-      return new CompaniesUnavailableError('gateway: consumer key rejected');
+      return new ProcessingError('gateway: consumer key rejected');
     }
     if (code === 'uspacy_auth') {
       return new ProcessingError('gateway: uspacy rejected its login');

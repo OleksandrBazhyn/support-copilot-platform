@@ -1060,6 +1060,26 @@ describe('CallsService queue', () => {
           });
         });
 
+        it('keeps the known code when the same company comes without one', async () => {
+          const old = await existing({
+            edrpou: '87654321',
+            companyTitle: 'Тест ФОП',
+          });
+          const call = await claim();
+
+          await service.finish(
+            call,
+            { ...note, ticket_id: old.id, company_index: 2 },
+            now,
+            list,
+          );
+
+          await expect(ticketOf(old.id)).resolves.toMatchObject({
+            edrpou: '87654321',
+            companyTitle: 'Тест ФОП',
+          });
+        });
+
         it('keeps the company of an existing ticket when the model chose none', async () => {
           const old = await existing({
             edrpou: '87654321',

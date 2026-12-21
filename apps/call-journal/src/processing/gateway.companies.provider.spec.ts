@@ -118,29 +118,8 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
     ['not JSON', 'secret-text'],
     ['no companies field', JSON.stringify({ source: 'none' })],
     [
-      'a code of the wrong length',
-      JSON.stringify({
-        companies: [{ title: 'Тест', edrpou: '123' }],
-        source: 'contact',
-      }),
-    ],
-    [
-      'a missing code',
-      JSON.stringify({ companies: [{ title: 'Тест' }], source: 'contact' }),
-    ],
-    [
-      'an unknown source',
-      JSON.stringify({ companies: [], source: 'secret-text' }),
-    ],
-    [
-      'more than 20 companies',
-      JSON.stringify({
-        companies: Array.from({ length: 21 }, () => ({
-          title: 'Тест',
-          edrpou: null,
-        })),
-        source: 'contact',
-      }),
+      'companies not an array',
+      JSON.stringify({ companies: {}, source: 'none' }),
     ],
   ])(
     'an answer with %s: ProcessingError, not "unavailable"',
@@ -155,10 +134,66 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
     },
   );
 
+  it('turns a bad code into null instead of refusing the whole answer', async () => {
+    answer = ok({
+      companies: [
+        { title: 'Тест А', edrpou: '123' },
+        { title: 'Тест Б' },
+        { title: 'Тест В', edrpou: 12345678 },
+        { title: 'Тест Г', edrpou: ' 12345678 ' },
+        { title: 'Тест Д', edrpou: '1234567890' },
+      ],
+      source: 'contact',
+    });
+
+    await expect(provider().companiesByPhone(PHONE)).resolves.toEqual([
+      { title: 'Тест А', edrpou: null },
+      { title: 'Тест Б', edrpou: null },
+      { title: 'Тест В', edrpou: null },
+      { title: 'Тест Г', edrpou: '12345678' },
+      { title: 'Тест Д', edrpou: '1234567890' },
+    ]);
+  });
+
+  it.each([
+    ['missing', { edrpou: '12345678' }],
+    ['empty', { title: '', edrpou: '12345678' }],
+    ['blank', { title: '   ', edrpou: null }],
+    ['not a string', { title: 5, edrpou: null }],
+  ])('skips a company whose title is %s, keeps the rest', async (_c, bad) => {
+    answer = ok({ companies: [bad, COMPANIES[0]], source: 'contact' });
+
+    await expect(provider().companiesByPhone(PHONE)).resolves.toEqual([
+      COMPANIES[0],
+    ]);
+  });
+
+  it('keeps the first 20 companies of a longer list', async () => {
+    answer = ok({
+      companies: Array.from({ length: 25 }, (_, i) => ({
+        title: `Тест ${i + 1}`,
+        edrpou: null,
+      })),
+      source: 'contact',
+    });
+
+    const list = await provider().companiesByPhone(PHONE);
+
+    expect(list).toHaveLength(20);
+    expect(list[19]!.title).toBe('Тест 20');
+  });
+
+  it('accepts any source', async () => {
+    answer = ok({ companies: COMPANIES, source: 'something-new' });
+
+    await expect(provider().companiesByPhone(PHONE)).resolves.toEqual(
+      COMPANIES,
+    );
+  });
+
   it.each([
     ['uspacy_unavailable', 503],
     ['uspacy_unavailable', 502],
-    ['unauthorized', 401],
   ])('code %s (HTTP %i): the call waits, no attempt', async (code, status) => {
     answer = reply(status, JSON.stringify({ error: code }));
 
@@ -180,10 +215,14 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
     },
   );
 
-  it.each(['uspacy_auth', 'uspacy_contract'])(
-    'code %s (HTTP 502): ProcessingError, an attempt is used',
-    async (code) => {
-      answer = reply(502, JSON.stringify({ error: code }));
+  it.each([
+    ['uspacy_auth', 502],
+    ['uspacy_contract', 502],
+    ['unauthorized', 401],
+  ])(
+    'code %s (HTTP %i): ProcessingError, an attempt is used',
+    async (code, status) => {
+      answer = reply(status, JSON.stringify({ error: code }));
 
       const error = await failureOf(provider().companiesByPhone(PHONE));
 
@@ -199,6 +238,16 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
     [404, 'secret-text'],
   ])('HTTP %i: ProcessingError', async (status, code) => {
     answer = reply(status, JSON.stringify({ error: code }));
+
+    const error = await failureOf(provider().companiesByPhone(PHONE));
+
+    expect(error).toBeInstanceOf(ProcessingError);
+    expect(error).not.toBeInstanceOf(CompaniesUnavailableError);
+    expectClean(error);
+  });
+
+  it('a 401 without a code: our key is rejected, an attempt is used', async () => {
+    answer = reply(401, 'secret-text');
 
     const error = await failureOf(provider().companiesByPhone(PHONE));
 

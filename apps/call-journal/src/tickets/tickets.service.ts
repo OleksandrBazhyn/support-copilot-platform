@@ -150,9 +150,12 @@ export class TicketsService {
           lastCallAt,
           isTechnical: current.isTechnical || analysis.is_technical,
           requestTypeId,
-          // a chosen company replaces the old one; none chosen keeps it (D-62)
+          // a chosen company replaces the old one; none chosen keeps it; the
+          // same company without a code keeps the code it has (D-62)
           ...(company && {
-            edrpou: company.edrpou,
+            edrpou:
+              company.edrpou ??
+              (current.companyTitle === company.title ? current.edrpou : null),
             companyTitle: company.title,
           }),
           closedAt: status === TicketStatus.DONE ? lastCallAt : null,
