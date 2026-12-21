@@ -11,6 +11,7 @@ export {
   type TokenStore,
 } from './token-store.js';
 export {
+  companyCardEndpoint,
   contactCompaniesEndpoint,
   COMPANIES_PAGE_SIZE,
   EDRPOU_FIELD,

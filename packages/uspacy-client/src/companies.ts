@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { defineEndpoint } from './endpoint.js';
 
-// The three reads behind "which company does this phone belong to". Each is a
+// The reads behind "which company does this phone belong to". Each is a
 // function: the phone or an id is part of the URL. The endpoint `name` stays
 // fixed and holds no data, so errors and logs never carry them. Schemas keep
 // only the fields that are used; everything else Uspacy sends is dropped.
@@ -48,6 +48,10 @@ const companiesResponse = z.object({
   ),
 });
 
+const companyCardResponse = z.object({
+  entity: z.object({ [EDRPOU_FIELD]: z.unknown().optional() }),
+});
+
 const leadResponse = z.object({
   entity: z.object({ company_name: z.string().nullish() }),
 });
@@ -79,3 +83,11 @@ export const contactCompaniesEndpoint = (contactId: number) => {
 
 export const leadCompanyEndpoint = (leadId: number) =>
   get('lead_company', `/gateway/v1/leads/${Math.trunc(leadId)}`, leadResponse);
+
+/** The card of one company: only its EDRPOU field is read. */
+export const companyCardEndpoint = (companyId: number) =>
+  get(
+    'company_card',
+    `/gateway/v1/companies/${Math.trunc(companyId)}`,
+    companyCardResponse,
+  );
