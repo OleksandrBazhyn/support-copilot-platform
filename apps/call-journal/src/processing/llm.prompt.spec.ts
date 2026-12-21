@@ -304,6 +304,20 @@ describe('prompts', () => {
       expect(NOTE_INSTRUCTIONS).not.toContain('1-3 короткі речення');
     });
 
+    it('keeps KEP issue work and the visit wording out of the technical class and notes', () => {
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Усе, що входить у саму видачу чи продовження КЕП, — не технічне, навіть коли робили разом по AnyDesk',
+      );
+      expect(NOTE_INSTRUCTIONS).toContain('«записано на перевидачу КЕП»');
+      expect(NOTE_INSTRUCTIONS).toContain('Дату й час запису не пиши');
+      expect(NOTE_INSTRUCTIONS).toContain('порад клієнтові');
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Пояснення оператора, чому щось так працює',
+      );
+      expect(NOTE_INSTRUCTIONS).toContain('Не пиши порожніх фраз без змісту');
+      expect(NOTE_INSTRUCTIONS).toContain('Рахунок, який обіцяли надіслати');
+    });
+
     it('keeps form numbers and short error names, as the live notes do', () => {
       expect(NOTE_INSTRUCTIONS).toContain(
         'Номери форм і документів (1391105, 20-ОПП, ПН, РК) залишай',
