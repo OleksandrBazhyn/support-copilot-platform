@@ -19,9 +19,10 @@ describe('migration: requeue done calls without a ticket (D-24)', () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    // the migration is the last one: nothing of a later one is needed
-    expect(names.at(-1)).toBe(MIGRATION);
-    for (const name of names.slice(0, -1)) {
+    // only the migrations before this one: nothing of a later one is needed
+    const index = names.indexOf(MIGRATION);
+    expect(index).toBeGreaterThan(0);
+    for (const name of names.slice(0, index)) {
       db.exec(
         await readFile(join(MIGRATIONS_DIR, name, 'migration.sql'), 'utf8'),
       );
