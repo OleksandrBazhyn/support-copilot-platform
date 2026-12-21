@@ -4,9 +4,10 @@ import { Interval } from '@nestjs/schedule';
 import { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
 import type { Call } from '../generated/prisma/client.js';
+import { TicketsService } from '../tickets/tickets.service.js';
 import {
   LLM_PROVIDER,
-  type CallNote,
+  type CallAnalysis,
   type LlmProvider,
 } from './llm.provider.js';
 import {
@@ -27,6 +28,18 @@ const reasonOf = (error: unknown): string => {
   return error instanceof Error ? error.constructor.name : 'unknown';
 };
 
+// a call without content: nothing of the ticket fields is used (D-23, D-54)
+const NO_CONTENT: CallAnalysis = {
+  has_content: false,
+  call_summary: '',
+  is_technical: false,
+  ticket_id: null,
+  ticket_summary: '',
+  ticket_status: 'IN_PROGRESS',
+  products: [],
+  request_type: null,
+};
+
 @Injectable()
 export class ProcessingService implements OnModuleInit {
   private readonly logger = new Logger(ProcessingService.name);
@@ -38,6 +51,7 @@ export class ProcessingService implements OnModuleInit {
     @Inject(TRANSCRIPTION_PROVIDER)
     private readonly transcriber: TranscriptionProvider,
     @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
+    private readonly tickets: TicketsService,
   ) {}
 
   onModuleInit(): void {
@@ -63,14 +77,13 @@ export class ProcessingService implements OnModuleInit {
 
       // one call per run: a transcribed one first, so that it reaches `done`
       // sooner and calls of one client wait for each other less (D-22)
-      const transcribed = await this.callsService.claimTranscribed();
+      const operators = this.config.get('OPERATOR_EXTENSIONS', { infer: true });
+      const transcribed = await this.callsService.claimTranscribed(operators);
       if (transcribed) {
         await this.summarize(transcribed.call, transcribed.text);
         return;
       }
-      const call = await this.callsService.claimNext(
-        this.config.get('OPERATOR_EXTENSIONS', { infer: true }),
-      );
+      const call = await this.callsService.claimNext(operators);
       if (call) await this.process(call);
     } catch (error) {
       this.logger.error(`worker failed (${reasonOf(error)})`);
@@ -113,11 +126,9 @@ export class ProcessingService implements OnModuleInit {
       if (text === null) throw new ProcessingError('transcript is missing');
       this.logger.log(`${id}: summarizing`);
       // no words, no content: the LLM is not asked (D-23)
-      const note: CallNote =
-        text.trim() === ''
-          ? { has_content: false, call_summary: '', is_technical: false }
-          : await this.llm.writeNote(text);
-      const written = await this.callsService.finish(call, note);
+      const analysis =
+        text.trim() === '' ? NO_CONTENT : await this.analyze(call, text);
+      const written = await this.callsService.finish(call, analysis);
       this.logger.log(`${id}: ${written ? 'done' : 'result is late, dropped'}`);
     } catch (error) {
       const reason = reasonOf(error);
@@ -128,5 +139,24 @@ export class ProcessingService implements OnModuleInit {
         await this.callsService.retryLater(call, reason);
       }
     }
+  }
+
+  // candidates and the reference come from the database (D-20, D-27); the
+  // LLM decides, the write is `finish`
+  private async analyze(call: Call, transcript: string): Promise<CallAnalysis> {
+    // without them there are no candidates and no ticket to write
+    if (call.phone === null || call.startedAt === null) {
+      throw new ProcessingError('call has no phone or start time');
+    }
+    const [candidates, { products, requestTypes }] = await Promise.all([
+      this.tickets.findCandidates(call.phone, call.startedAt),
+      this.tickets.dictionaries(),
+    ]);
+    return this.llm.analyzeCall({
+      transcript,
+      candidates,
+      products,
+      requestTypes,
+    });
   }
 }

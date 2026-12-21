@@ -175,3 +175,40 @@ describe('TicketsService.findCandidates (D-20, D-45)', () => {
     expect(await ids()).toEqual([inside.id]);
   });
 });
+
+describe('TicketsService.dictionaries (D-27)', () => {
+  let db: TestDatabase;
+
+  beforeEach(async () => {
+    db = await createTestDatabase();
+  });
+
+  afterEach(async () => {
+    await db.cleanup();
+  });
+
+  it('gives the products with their descriptions and the request types', async () => {
+    await db.prisma.product.create({
+      data: { name: 'Продукт без опису' },
+    });
+    const service = new TicketsService(
+      db.prisma as unknown as PrismaService,
+      { get: () => 14 } as unknown as ConfigService<Env, true>,
+    );
+
+    const { products, requestTypes } = await service.dictionaries();
+
+    expect(products).toContainEqual({
+      name: 'Продукт без опису',
+      description: null,
+    });
+    expect(products.length).toBeGreaterThan(1);
+    expect(products.every((product) => product.name !== '')).toBe(true);
+    expect(requestTypes).toEqual(
+      (await db.prisma.requestType.findMany({ orderBy: { id: 'asc' } })).map(
+        (type) => type.name,
+      ),
+    );
+    expect(requestTypes.length).toBeGreaterThan(0);
+  });
+});

@@ -4,8 +4,10 @@ import {
   Logger,
 } from '@nestjs/common';
 import { type Call, Prisma, ProcStatus } from '../generated/prisma/client.js';
-import type { CallNote } from '../processing/llm.provider.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { CallAnalysis } from '../processing/llm.provider.js';
+import { ProcessingError } from '../processing/processing.errors.js';
+import { TicketsService } from '../tickets/tickets.service.js';
 
 export type NewCall = Pick<
   Prisma.CallCreateInput,
@@ -41,7 +43,10 @@ const errorCode = (error: unknown): string => {
 export class CallsService {
   private readonly logger = new Logger(CallsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tickets: TicketsService,
+  ) {}
 
   // The unique index, not a prior SELECT, rejects duplicates (FR-2):
   // two simultaneous webhooks cannot both pass it.
@@ -89,21 +94,41 @@ export class CallsService {
     return count === 1 ? { ...call, ...claim } : null;
   }
 
-  // takes the oldest due transcribed call, transcribed → summarizing, with its
-  // transcript; null when there is none. No operator filter: the call passed
-  // it already (invariant 5). `text` is null only if the row is missing, which
+  // Takes the oldest due transcribed call that no earlier call of the same
+  // phone is still ahead of, transcribed → summarizing, with its transcript;
+  // null when there is none (D-22). A blocked call is skipped, not waited for:
+  // one client's queue must not stop the others. The blockers are the calls of
+  // `operators` only (invariant 5): the queue never takes the rest, so they
+  // would block forever. `text` is null only if the row is missing, which
   // `complete` makes impossible: the caller treats it as a failed attempt.
   async claimTranscribed(
+    operators: string[],
     now = new Date(),
   ): Promise<{ call: Call; text: string | null } | null> {
     const waiting = { procStatus: ProcStatus.TRANSCRIBED };
-    const found = await this.prisma.call.findFirst({
-      where: {
-        ...waiting,
-        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
-      },
+    const blockers = operators.length
+      ? Prisma.join(operators)
+      : Prisma.sql`NULL`;
+    // Prisma cannot say "no other row of this table with ..." in a `where`
+    const [first] = await this.prisma.$queryRaw<Array<{ id: number }>>`
+      SELECT c.id FROM calls c
+      WHERE c.proc_status = 'transcribed'
+        AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= ${now})
+        AND NOT EXISTS (
+          SELECT 1 FROM calls b
+          WHERE b.phone = c.phone
+            AND b.operator IN (${blockers})
+            AND b.proc_status IN ('pending', 'transcribing', 'transcribed', 'summarizing')
+            AND (b.started_at < c.started_at
+              OR (b.started_at = c.started_at AND b.id < c.id))
+        )
+      ORDER BY c.received_at ASC, c.id ASC
+      LIMIT 1`;
+    if (!first) return null;
+
+    const found = await this.prisma.call.findUnique({
+      where: { id: first.id },
       include: { transcript: true },
-      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
     });
     if (!found) return null;
 
@@ -185,19 +210,24 @@ export class CallsService {
     });
   }
 
-  // The note and the status change together or not at all (invariant 6). The
-  // ticket of TEL-5.5 will be written in the same transaction.
-  // false: a late result of an attempt that was already released, nothing written
-  async finish(call: Call, note: CallNote, now = new Date()): Promise<boolean> {
+  // The note, the ticket and the status change together or not at all
+  // (invariant 6).
+  // false: a late result of an attempt that was already released, nothing
+  // written, no ticket created
+  async finish(
+    call: Call,
+    analysis: CallAnalysis,
+    now = new Date(),
+  ): Promise<boolean> {
     // inside the callback use `tx`, never `this.prisma`
     return this.prisma.$transaction(async (tx) => {
-      return this.transition(
+      const moved = await this.transition(
         call,
         {
           procStatus: ProcStatus.DONE,
-          hasContent: note.has_content,
-          callSummary: note.call_summary,
-          isTechnical: note.is_technical,
+          hasContent: analysis.has_content,
+          callSummary: analysis.call_summary,
+          isTechnical: analysis.is_technical,
           error: null,
           processedAt: now,
           processingStartedAt: null,
@@ -205,6 +235,21 @@ export class CallsService {
         },
         tx,
       );
+      // a late result must not create a ticket either
+      // no content: the ticket is not touched, the call has none (D-23)
+      if (!moved || !analysis.has_content) return moved;
+
+      if (call.phone === null || call.startedAt === null) {
+        throw new ProcessingError('call has no phone or start time');
+      }
+      const ticketId = await this.tickets.apply(tx, {
+        phone: call.phone,
+        startedAt: call.startedAt,
+        analysis,
+        now,
+      });
+      await tx.call.update({ where: { id: call.id }, data: { ticketId } });
+      return true;
     });
   }
 

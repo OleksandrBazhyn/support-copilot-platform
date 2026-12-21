@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CallsModule } from '../calls/calls.module.js';
 import type { Env } from '../config/env.validation.js';
+import { TicketsModule } from '../tickets/tickets.module.js';
 import { FallbackTranscriptionProvider } from './fallback.transcription.provider.js';
 import { GatewayTranscriptionProvider } from './gateway.transcription.provider.js';
 import { LLM_PROVIDER, type LlmProvider } from './llm.provider.js';
@@ -53,7 +54,7 @@ export const createLlm = (config: ConfigService<Env, true>): LlmProvider => {
 };
 
 @Module({
-  imports: [CallsModule],
+  imports: [CallsModule, TicketsModule],
   providers: [
     ProcessingService,
     RecordingDownloader,
