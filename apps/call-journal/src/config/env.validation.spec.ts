@@ -27,6 +27,7 @@ describe('validateEnv', () => {
       PORT: 8080,
       HOST: '127.0.0.1',
       BACKUP_KEEP: 14,
+      TICKET_CANDIDATE_DAYS: 14,
       PROCESSING_ENABLED: true,
     });
   });
@@ -218,6 +219,7 @@ describe('envSchema', () => {
       ...valid,
       OPERATOR_EXTENSIONS: ['4550', '4551'],
       BACKUP_KEEP: 14,
+      TICKET_CANDIDATE_DAYS: 14,
       PROCESSING_ENABLED: true,
     });
   });
@@ -260,4 +262,27 @@ describe('envSchema', () => {
       variable,
     ]);
   });
+});
+
+describe('TICKET_CANDIDATE_DAYS', () => {
+  const parse = (value?: string) =>
+    validateEnv({ ...required, TICKET_CANDIDATE_DAYS: value })
+      .TICKET_CANDIDATE_DAYS;
+
+  it('looks 14 days back for candidate tickets unless told otherwise (D-20)', () => {
+    expect(parse(undefined)).toBe(14);
+  });
+
+  it('accepts a whole number of days', () => {
+    expect(parse('1')).toBe(1);
+    expect(parse('30')).toBe(30);
+    expect(parse('365')).toBe(365);
+  });
+
+  it.each(['0', '-1', '1.5', 'many', '', '366', '99999999999'])(
+    'rejects TICKET_CANDIDATE_DAYS=%j',
+    (value) => {
+      expect(() => parse(value)).toThrow(/TICKET_CANDIDATE_DAYS/);
+    },
+  );
 });
