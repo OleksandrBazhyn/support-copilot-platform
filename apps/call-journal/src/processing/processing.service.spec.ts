@@ -47,11 +47,16 @@ describe('ProcessingService', () => {
     phone: '380000000001',
     startedAt: new Date('2026-01-15T10:00:00Z'),
   } as Call;
-  const create = () =>
+  const create = (minTranscribeSec = 3) =>
     new ProcessingService(
       callsService as unknown as CallsService,
       {
-        get: (key: string) => (key === 'PROCESSING_ENABLED' ? true : ['4550']),
+        get: (key: string) =>
+          key === 'PROCESSING_ENABLED'
+            ? true
+            : key === 'MIN_TRANSCRIBE_SEC'
+              ? minTranscribeSec
+              : ['4550'],
       } as unknown as ConfigService<Env, true>,
       transcriber,
       llm,
@@ -101,15 +106,68 @@ describe('ProcessingService', () => {
     expect(callsService.retryLater).toHaveBeenCalledTimes(1);
   });
 
-  it('skips a call without a conversation', async () => {
+  it.each([0, 1, 2])(
+    'skips a call of %i s: shorter than MIN_TRANSCRIBE_SEC (D-52)',
+    async (durationSec) => {
+      callsService.claimNext.mockResolvedValue(
+        Object.assign({}, call, { durationSec }),
+      );
+
+      await create().tick();
+
+      expect(callsService.skip).toHaveBeenCalledWith(
+        expect.anything(),
+        'no conversation',
+      );
+      expect(transcriber.transcribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([3, 4, 600])(
+    'transcribes a call of %i s: at or above MIN_TRANSCRIBE_SEC',
+    async (durationSec) => {
+      callsService.claimNext.mockResolvedValue(
+        Object.assign({}, call, { durationSec }),
+      );
+
+      await create().tick();
+
+      expect(callsService.skip).not.toHaveBeenCalled();
+      expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('still skips a call of 0 s when MIN_TRANSCRIBE_SEC is 0', async () => {
     callsService.claimNext.mockResolvedValue(
       Object.assign({}, call, { durationSec: 0 }),
     );
 
+    await create(0).tick();
+
+    expect(callsService.skip).toHaveBeenCalledTimes(1);
+    expect(transcriber.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('transcribes a call of 1 s when MIN_TRANSCRIBE_SEC is 0', async () => {
+    callsService.claimNext.mockResolvedValue(
+      Object.assign({}, call, { durationSec: 1 }),
+    );
+
+    await create(0).tick();
+
+    expect(callsService.skip).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('transcribes a call of unknown duration', async () => {
+    callsService.claimNext.mockResolvedValue(
+      Object.assign({}, call, { durationSec: null }),
+    );
+
     await create().tick();
 
-    expect(callsService.skip).toHaveBeenCalled();
-    expect(transcriber.transcribe).not.toHaveBeenCalled();
+    expect(callsService.skip).not.toHaveBeenCalled();
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
   });
 
   it('does not count an attempt while the transcriber is unavailable', async () => {

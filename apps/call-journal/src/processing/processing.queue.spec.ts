@@ -9,7 +9,11 @@ import { ProcStatus } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 import type { CallAnalysis } from './llm.provider.js';
-import { LlmUnavailableError, ProcessingError } from './processing.errors.js';
+import {
+  LlmUnavailableError,
+  ProcessingError,
+  TranscriberUnavailableError,
+} from './processing.errors.js';
 import { ProcessingService } from './processing.service.js';
 
 // the whole queue on a real database: only the two providers are fakes
@@ -56,7 +60,9 @@ describe('ProcessingService queue (TEL-4.2)', () => {
           ? true
           : key === 'TICKET_CANDIDATE_DAYS'
             ? 14
-            : ['4550'],
+            : key === 'MIN_TRANSCRIBE_SEC'
+              ? 3
+              : ['4550'],
     } as unknown as ConfigService<Env, true>;
     const tickets = new TicketsService(prisma, config);
     service = new ProcessingService(
@@ -194,6 +200,32 @@ describe('ProcessingService queue (TEL-4.2)', () => {
       expect(llm.analyzeCall).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('skips a pending call shorter than the threshold, so it does not block the next call of the phone (D-52, D-22)', async () => {
+    // Uspacy cannot transcribe the short record: without the skip the call
+    // would be postponed for ever and the later call would wait behind it
+    transcriber.transcribe.mockImplementation(async (url: string) => {
+      if (url.includes('short')) {
+        throw new TranscriberUnavailableError('gateway: uspacy unavailable');
+      }
+      return 'Тестовий текст';
+    });
+    await insert('short', new Date('2026-01-15T09:00:00Z'), {
+      durationSec: 1,
+      rawPayload: { call: { link: 'https://api.unitalk.cloud/short' } },
+    });
+    await insert('long', new Date('2026-01-15T10:00:00Z'), { durationSec: 60 });
+
+    await service.tick();
+    expect(await statusOf('short')).toBe(ProcStatus.SKIPPED);
+
+    await service.tick();
+    expect(await statusOf('long')).toBe(ProcStatus.TRANSCRIBED);
+
+    await service.tick();
+    expect(await statusOf('long')).toBe(ProcStatus.DONE);
+    expect(transcriber.transcribe).toHaveBeenCalledTimes(1);
+  });
 
   describe('calls of one phone (D-22, D-20)', () => {
     const ready = async (
