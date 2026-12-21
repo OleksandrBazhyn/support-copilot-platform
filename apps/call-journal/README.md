@@ -191,6 +191,13 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
    `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js`
 3. Застосувати:
    `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js --apply`
+
+   Лише для одного номера (12 цифр; інакше код виходу 1 без жодних дій)
+   додайте `--phone`; без нього скидається **все**. Це стосується і dry run, і
+   `--apply`: рахуються й змінюються звернення та дзвінки лише цього номера,
+   захист від `summarizing`/`transcribing` теж лише за його дзвінками, номер у
+   виводі не друкується (лише `phone: filtered`):
+   `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js --phone 380000000001 --apply`
 4. Запустити застосунок: `npm run compose -- up -d call-journal`
 5. Стежити: `curl http://127.0.0.1:3000/health` і логи
    (`npm run compose -- logs -f call-journal`); звернення з'являтимуться,
