@@ -5,6 +5,12 @@ import { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
 import type { Call } from '../generated/prisma/client.js';
 import {
+  LLM_PROVIDER,
+  type CallNote,
+  type LlmProvider,
+} from './llm.provider.js';
+import {
+  LlmUnavailableError,
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
@@ -31,6 +37,7 @@ export class ProcessingService implements OnModuleInit {
     private readonly config: ConfigService<Env, true>,
     @Inject(TRANSCRIPTION_PROVIDER)
     private readonly transcriber: TranscriptionProvider,
+    @Inject(LLM_PROVIDER) private readonly llm: LlmProvider,
   ) {}
 
   onModuleInit(): void {
@@ -54,6 +61,13 @@ export class ProcessingService implements OnModuleInit {
       const released = await this.callsService.releaseStale();
       if (released) this.logger.warn(`released stale calls: ${released}`);
 
+      // one call per run: a transcribed one first, so that it reaches `done`
+      // sooner and calls of one client wait for each other less (D-22)
+      const transcribed = await this.callsService.claimTranscribed();
+      if (transcribed) {
+        await this.summarize(transcribed.call, transcribed.text);
+        return;
+      }
       const call = await this.callsService.claimNext(
         this.config.get('OPERATOR_EXTENSIONS', { infer: true }),
       );
@@ -79,13 +93,36 @@ export class ProcessingService implements OnModuleInit {
       // checked here, before any provider: a provider may pass the link on to
       // another service that would download it
       const text = await this.transcriber.transcribe(recordingUrl(link));
-      // step 4 (LLM) will continue from here
+      // the LLM step is the next run: a failure there must not repeat this one
       await this.callsService.complete(call, text);
       this.logger.log(`${id}: transcribed`);
     } catch (error) {
       const reason = reasonOf(error);
       this.logger.warn(`${id}: ${reason}`);
       if (error instanceof TranscriberUnavailableError) {
+        await this.callsService.postpone(call, reason);
+      } else {
+        await this.callsService.retryLater(call, reason);
+      }
+    }
+  }
+
+  private async summarize(call: Call, text: string | null): Promise<void> {
+    const id = `call ${call.unitalkCallId}`;
+    try {
+      if (text === null) throw new ProcessingError('transcript is missing');
+      this.logger.log(`${id}: summarizing`);
+      // no words, no content: the LLM is not asked (D-23)
+      const note: CallNote =
+        text.trim() === ''
+          ? { has_content: false, call_summary: '', is_technical: false }
+          : await this.llm.writeNote(text);
+      const written = await this.callsService.finish(call, note);
+      this.logger.log(`${id}: ${written ? 'done' : 'result is late, dropped'}`);
+    } catch (error) {
+      const reason = reasonOf(error);
+      this.logger.warn(`${id}: ${reason}`);
+      if (error instanceof LlmUnavailableError) {
         await this.callsService.postpone(call, reason);
       } else {
         await this.callsService.retryLater(call, reason);
