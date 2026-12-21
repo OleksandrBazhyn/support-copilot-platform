@@ -1,6 +1,7 @@
 import { envSchema, validateEnv } from './env.validation.js';
 
 const token = 'x'.repeat(32);
+const apiKey = 'n'.repeat(32);
 const gateway = {
   USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
   USPACY_GATEWAY_KEY: 'k'.repeat(32),
@@ -12,6 +13,7 @@ const llm = {
 const required = {
   DB_PATH: './data/test.sqlite',
   WEBHOOK_TOKEN: token,
+  N8N_API_KEY: apiKey,
   OPERATOR_EXTENSIONS: '4550',
   ...gateway,
   ...llm,
@@ -67,6 +69,12 @@ describe('validateEnv', () => {
     ).toBe(false);
   });
 
+  it('requires N8N_API_KEY, and an empty one does not pass', () => {
+    expect(() => validateEnv({ ...required, N8N_API_KEY: '' })).toThrow(
+      /N8N_API_KEY/,
+    );
+  });
+
   it('throws an error that names the invalid variable', () => {
     expect(() => validateEnv({ ...required, DB_PATH: '' })).toThrow(/DB_PATH/);
   });
@@ -75,6 +83,7 @@ describe('validateEnv', () => {
     const withoutGateway = {
       DB_PATH: './data/test.sqlite',
       WEBHOOK_TOKEN: token,
+      N8N_API_KEY: apiKey,
       OPERATOR_EXTENSIONS: '4550',
     };
 
@@ -160,6 +169,7 @@ describe('validateEnv, LLM settings', () => {
     const env = {
       DB_PATH: './data/test.sqlite',
       WEBHOOK_TOKEN: token,
+      N8N_API_KEY: apiKey,
       OPERATOR_EXTENSIONS: '4550',
       PROCESSING_ENABLED: 'false',
       OPENAI_API_KEY: '',
@@ -210,6 +220,7 @@ describe('envSchema', () => {
     HOST: '127.0.0.1',
     WHISPER_URL: 'http://127.0.0.1:8000',
     WEBHOOK_TOKEN: token,
+    N8N_API_KEY: apiKey,
     OPERATOR_EXTENSIONS: '4550, 4551',
     ...gateway,
     ...llm,
@@ -244,6 +255,17 @@ describe('envSchema', () => {
       'WEBHOOK_TOKEN is not URL safe',
       { WEBHOOK_TOKEN: `${'x'.repeat(40)}/` },
       'WEBHOOK_TOKEN',
+    ],
+    ['N8N_API_KEY is missing', { N8N_API_KEY: undefined }, 'N8N_API_KEY'],
+    [
+      'N8N_API_KEY is too short',
+      { N8N_API_KEY: 'n'.repeat(31) },
+      'N8N_API_KEY',
+    ],
+    [
+      'N8N_API_KEY is not header safe',
+      { N8N_API_KEY: `${'n'.repeat(40)} ` },
+      'N8N_API_KEY',
     ],
     [
       'OPERATOR_EXTENSIONS is empty',

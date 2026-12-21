@@ -91,6 +91,14 @@ export const envSchema = z.object({
     .regex(/^[A-Za-z0-9_-]+$/, {
       message: 'WEBHOOK_TOKEN may contain only A-Z, a-z, 0-9, _ and -',
     }),
+  // the key n8n sends in the X-API-Key header to /api/* (D-1); it goes into a
+  // header, so printable characters without spaces only
+  N8N_API_KEY: z
+    .string()
+    .min(32, { message: 'N8N_API_KEY must be at least 32 characters' })
+    .regex(/^[A-Za-z0-9_-]+$/, {
+      message: 'N8N_API_KEY may contain only A-Z, a-z, 0-9, _ and -',
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -11,6 +11,7 @@ export default defineConfig({
       DB_PATH: ':memory:',
       NODE_ENV: 'test',
       WEBHOOK_TOKEN: 'x'.repeat(32),
+      N8N_API_KEY: 'n'.repeat(32),
       OPERATOR_EXTENSIONS: '4550',
       // processing is on by default and needs these; `.test` never resolves
       USPACY_GATEWAY_URL: 'http://uspacy-gateway.example.test:3001',
