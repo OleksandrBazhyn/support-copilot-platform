@@ -2,6 +2,7 @@ import {
   createTestDatabase,
   type TestDatabase,
 } from '../test/support/test-database.js';
+import { ANALYSIS_INSTRUCTIONS } from './processing/llm.prompt.js';
 
 describe('product and request type dictionaries', () => {
   let db: TestDatabase;
@@ -80,6 +81,18 @@ describe('product and request type dictionaries', () => {
       'Інше',
     ]);
   });
+
+  // the prompt names two types by hand (D-58): a rename must not leave it
+  // pointing at a value that is no longer in the dictionary
+  it.each(['Консультація', 'Видача/продовження КЕП'])(
+    'has the request type «%s» that the analysis prompt names',
+    async (name) => {
+      expect(ANALYSIS_INSTRUCTIONS).toContain(`«${name}»`);
+      await expect(
+        db.prisma.requestType.findUnique({ where: { name } }),
+      ).resolves.not.toBeNull();
+    },
+  );
 
   it('rejects a product with an existing name', async () => {
     await expect(
