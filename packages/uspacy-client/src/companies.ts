@@ -28,10 +28,11 @@ const id = z.object({ id: z.number().int() });
 
 const searchResponse = z.object({
   data: z.object({
-    contacts: z.array(id),
-    leads: z.array(id),
+    // a group may be missing when nothing of its kind is found
+    contacts: z.array(id).default([]),
+    leads: z.array(id).default([]),
     // a company found by the phone itself: a title, no EDRPOU
-    companies: z.array(id.extend({ title: z.string() })),
+    companies: z.array(id.extend({ title: z.string().nullish() })).default([]),
   }),
 });
 
@@ -40,8 +41,9 @@ const companiesResponse = z.object({
     z.object({
       id: z.number().int(),
       title: z.string(),
-      // a text, a few digits or nothing: the caller checks its form
-      [EDRPOU_FIELD]: z.string().nullish(),
+      // a custom field: text, a number, a list, an object or nothing; the
+      // caller checks its form
+      [EDRPOU_FIELD]: z.unknown().optional(),
     }),
   ),
 });

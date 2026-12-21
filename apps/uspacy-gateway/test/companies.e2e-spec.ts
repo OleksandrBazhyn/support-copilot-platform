@@ -30,7 +30,7 @@ const SECRETS = [
   FIXTURE_JWT,
 ];
 
-const company = (id: number, title: string, edrpou?: string) => ({
+const company = (id: number, title: string, edrpou?: unknown) => ({
   id,
   title,
   owner: 5,
@@ -46,7 +46,7 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
   const search = (
     contacts: number[],
     leads: number[] = [],
-    found: { id: number; title: string }[] = [],
+    found: { id: number; title: string | null }[] = [],
   ) => {
     uspacy.replies[SEARCH] = {
       status: 200,
@@ -167,14 +167,104 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
     expect(uspacy.to(contactCompaniesPath(4))).toHaveLength(0);
   });
 
-  it('returns no companies for a contact without any, and ignores the rest', async () => {
+  it('goes on to the company named on a lead when a contact has no companies', async () => {
+    search([1], [9]);
+    companies(1, []);
+    lead(9, 'Лід ТОВ');
+
+    const response = await ask();
+
+    expect(response.body).toEqual({
+      companies: [{ title: 'Лід ТОВ', edrpou: null }],
+      source: 'lead',
+    });
+  });
+
+  it('goes on to the companies of the search when a contact has no companies', async () => {
     search([1], [9], [{ id: 20, title: 'Пошук ТОВ' }]);
     companies(1, []);
 
     const response = await ask();
 
-    expect(response.body).toEqual({ companies: [], source: 'contact' });
+    expect(response.body).toEqual({
+      companies: [{ title: 'Пошук ТОВ', edrpou: null }],
+      source: 'company',
+    });
     expect(uspacy.to(leadPath(9))).toHaveLength(0);
+  });
+
+  it('answers none when a contact has no companies and there is no lead', async () => {
+    search([1]);
+    companies(1, []);
+
+    expect((await ask()).body).toEqual({ companies: [], source: 'none' });
+  });
+
+  it('reads a number in the EDRPOU field as digits', async () => {
+    search([1]);
+    companies(1, [company(10, 'Тест ТОВ', 12345678)]);
+
+    expect((await ask()).body.companies).toEqual([
+      { title: 'Тест ТОВ', edrpou: '12345678' },
+    ]);
+  });
+
+  it.each([
+    ['an array', ['12345678']],
+    ['an object', { value: '12345678' }],
+    ['a boolean', true],
+  ])(
+    'gives edrpou null for %s and keeps the other companies',
+    async (_, value) => {
+      search([1]);
+      companies(1, [
+        company(10, 'Тест ТОВ', value),
+        company(11, 'Інша ТОВ', '87654321'),
+      ]);
+
+      const response = await ask();
+
+      expect(response.status).toBe(200);
+      expect(response.body.companies).toEqual([
+        { title: 'Тест ТОВ', edrpou: null },
+        { title: 'Інша ТОВ', edrpou: '87654321' },
+      ]);
+    },
+  );
+
+  it('answers with the lead when the search has no contacts and companies groups', async () => {
+    uspacy.replies[SEARCH] = {
+      status: 200,
+      body: JSON.stringify({ data: { leads: [{ id: 9 }] } }),
+    };
+    lead(9, 'Лід ТОВ');
+
+    const response = await ask();
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      companies: [{ title: 'Лід ТОВ', edrpou: null }],
+      source: 'lead',
+    });
+  });
+
+  it('skips a company of the search without a title', async () => {
+    search(
+      [],
+      [],
+      [
+        { id: 20, title: null },
+        { id: 21, title: 'Інша ТОВ' },
+      ],
+    );
+
+    const response = await ask();
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      companies: [{ title: 'Інша ТОВ', edrpou: null }],
+      source: 'company',
+    });
   });
 
   it('prefers the companies of a contact to those the search found', async () => {

@@ -67,6 +67,34 @@ describe('company endpoints', () => {
     expect(urls).toEqual([`GET /search/v1/search?q=${PHONE}`]);
   });
 
+  it('tolerates missing groups and a search company without a title', async () => {
+    reply.body = { data: { companies: [{ id: 1, title: null }] } };
+
+    const result = await uspacy.call(searchByPhoneEndpoint(PHONE), undefined);
+
+    expect(result.data.contacts).toEqual([]);
+    expect(result.data.leads).toEqual([]);
+    expect(result.data.companies).toEqual([{ id: 1, title: null }]);
+  });
+
+  it('passes the EDRPOU field of any shape through', async () => {
+    reply.body = {
+      data: [
+        { id: 1, title: 'А', [EDRPOU_FIELD]: 12345678 },
+        { id: 2, title: 'Б', [EDRPOU_FIELD]: ['1'] },
+        { id: 3, title: 'В', [EDRPOU_FIELD]: null },
+      ],
+    };
+
+    const result = await uspacy.call(contactCompaniesEndpoint(7), undefined);
+
+    expect(result.data.map((c) => c[EDRPOU_FIELD])).toEqual([
+      12345678,
+      ['1'],
+      null,
+    ]);
+  });
+
   it('asks for the first page of a contact companies, newest first', async () => {
     reply.body = {
       data: [
