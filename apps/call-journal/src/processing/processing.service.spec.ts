@@ -27,7 +27,7 @@ describe('ProcessingService', () => {
     retryLater: vi.fn(),
   };
   const transcriber = { transcribe: vi.fn() };
-  const llm = { writeNote: vi.fn() };
+  const llm = { writeNote: vi.fn(), analyzeCall: vi.fn() };
   const note = {
     has_content: true,
     call_summary: 'Клієнт питає про ПДВ',

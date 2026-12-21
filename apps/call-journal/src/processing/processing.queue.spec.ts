@@ -23,7 +23,7 @@ describe('ProcessingService queue (TEL-4.2)', () => {
     is_technical: true,
   };
   const transcriber = { transcribe: vi.fn() };
-  const llm = { writeNote: vi.fn() };
+  const llm = { writeNote: vi.fn(), analyzeCall: vi.fn() };
 
   const insert = (unitalkCallId: string, receivedAt: Date, extra = {}) =>
     db.prisma.call.create({
