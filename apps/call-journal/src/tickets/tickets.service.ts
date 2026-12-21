@@ -12,6 +12,8 @@ import { ProcessingError } from '../processing/processing.errors.js';
 // D-20: the LLM sees at most five candidates
 const MAX_CANDIDATES = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// D-63: the prompt must not grow without a limit
+const MAX_CANDIDATE_CALLS = 10;
 
 export interface TicketCandidate {
   id: number;
@@ -23,6 +25,8 @@ export interface TicketCandidate {
   requestType: string | null;
   /** Name of the company of the ticket, null when it is not known (D-62). */
   companyTitle: string | null;
+  /** Summaries of its calls, oldest first, the ten latest at most (D-63). */
+  calls: Array<{ startedAt: Date; summary: string }>;
 }
 
 export interface TicketDictionaries {
@@ -60,7 +64,8 @@ export class TicketsService {
    * call start (not from now: the queue may process a call late). The
    * boundary is inclusive; there is no upper bound. At most five in total:
    * open tickets first, closed ones take the remaining places; the result is
-   * ordered by last call, newest first. The caller passes a
+   * ordered by last call, newest first. Each carries the summaries of its ten
+   * latest calls, oldest first (D-63). The caller passes a
    * normalized phone (as in `Call.phone`) and a valid date: a phone in another
    * form simply finds nothing.
    */
@@ -79,6 +84,16 @@ export class TicketsService {
         include: {
           requestType: true,
           products: { include: { product: true } },
+          // the latest calls with a summary; reversed below (D-63)
+          calls: {
+            where: {
+              startedAt: { not: null },
+              callSummary: { not: '' },
+            },
+            orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+            take: MAX_CANDIDATE_CALLS,
+            select: { startedAt: true, callSummary: true },
+          },
         },
       });
     // open tickets have priority: closed ones only fill the free places
@@ -98,6 +113,13 @@ export class TicketsService {
       products: ticket.products.map((link) => link.product.name),
       requestType: ticket.requestType?.name ?? null,
       companyTitle: ticket.companyTitle,
+      calls: ticket.calls
+        .flatMap(({ startedAt, callSummary }) =>
+          startedAt && callSummary?.trim()
+            ? [{ startedAt, summary: callSummary }]
+            : [],
+        )
+        .reverse(),
     }));
   }
 
@@ -144,7 +166,8 @@ export class TicketsService {
       await tx.ticket.update({
         where: { id: current.id },
         data: {
-          summary: analysis.ticket_summary,
+          // an empty summary of the model keeps the ticket's own (D-63)
+          summary: analysis.ticket_summary.trim() || current.summary,
           status,
           updatedAt: now,
           lastCallAt,
@@ -172,7 +195,9 @@ export class TicketsService {
     const created = await tx.ticket.create({
       data: {
         contact: phone,
-        summary: analysis.ticket_summary,
+        // the model leaves the summary of a new ticket empty: it is the note
+        // of the call itself (D-63)
+        summary: analysis.ticket_summary.trim() || analysis.call_summary,
         status,
         openedAt: startedAt,
         lastCallAt: startedAt,

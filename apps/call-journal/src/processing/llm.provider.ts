@@ -44,6 +44,11 @@ export interface CandidateTicket {
   requestType: string | null;
   /** Name of the company of the ticket (D-62), null when it is not known. */
   companyTitle: string | null;
+  /**
+   * Summaries of the calls of the ticket that have one, oldest first, at most
+   * ten of the latest (D-63). The model builds the ticket summary from them.
+   */
+  calls: Array<{ startedAt: Date; summary: string }>;
 }
 
 /** A company of the client, as the gateway gives it (D-61, D-62). */
@@ -100,6 +105,8 @@ export const callAnalysisSchema = (input: CallAnalysisInput) => {
         // the ticket fields are checked below, and only for a call with
         // content: without it they are ignored (D-23)
         ticket_id: z.number().nullable(),
+        // empty is allowed: for a new ticket the call_summary is used, for a
+        // candidate the ticket keeps its summary (D-63)
         ticket_summary: z.string(),
         ticket_status: z.string(),
         products: z.array(z.string()),
@@ -110,7 +117,6 @@ export const callAnalysisSchema = (input: CallAnalysisInput) => {
         if (!value.has_content) return;
         const bad =
           value.call_summary.trim() === '' ||
-          value.ticket_summary.trim() === '' ||
           (value.ticket_id !== null && !ids.has(value.ticket_id)) ||
           !(TICKET_STATUSES as readonly string[]).includes(
             value.ticket_status,
