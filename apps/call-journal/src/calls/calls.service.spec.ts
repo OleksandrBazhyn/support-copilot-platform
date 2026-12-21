@@ -316,4 +316,236 @@ describe('CallsService queue', () => {
       });
     });
   });
+
+  describe('summarizing (TEL-4.2)', () => {
+    const note = {
+      has_content: true,
+      call_summary: 'Клієнт питає про ПДВ',
+      is_technical: true,
+    };
+
+    const transcribed = async (
+      unitalkCallId: string,
+      override: Partial<Prisma.CallUncheckedCreateInput> = {},
+    ) => {
+      const call = await insert(unitalkCallId, {
+        procStatus: ProcStatus.TRANSCRIBED,
+        ...override,
+      });
+      await db.prisma.callTranscript.create({
+        data: { callId: call.id, text: `text of ${unitalkCallId}` },
+      });
+      return call;
+    };
+
+    describe('claimTranscribed', () => {
+      it('claims the oldest received call with its transcript', async () => {
+        await transcribed('newer', { receivedAt: minutes(-5) });
+        await transcribed('older', { receivedAt: minutes(-10) });
+
+        const claimed = await service.claimTranscribed(now);
+
+        expect(claimed).toMatchObject({
+          call: {
+            unitalkCallId: 'older',
+            procStatus: ProcStatus.SUMMARIZING,
+            processingStartedAt: now,
+          },
+          text: 'text of older',
+        });
+        await expect(find('older')).resolves.toMatchObject({
+          procStatus: ProcStatus.SUMMARIZING,
+          processingStartedAt: now,
+        });
+        await expect(find('newer')).resolves.toMatchObject({
+          procStatus: ProcStatus.TRANSCRIBED,
+        });
+      });
+
+      it('breaks a tie of receivedAt by id', async () => {
+        await transcribed('first');
+        await transcribed('second');
+
+        await expect(service.claimTranscribed(now)).resolves.toMatchObject({
+          call: { unitalkCallId: 'first' },
+        });
+      });
+
+      it('takes calls of any operator', async () => {
+        await transcribed('other', { operator: '1205' });
+
+        await expect(service.claimTranscribed(now)).resolves.not.toBeNull();
+      });
+
+      it('waits for next_attempt_at', async () => {
+        await transcribed('retry', { nextAttemptAt: minutes(1) });
+
+        await expect(service.claimTranscribed(now)).resolves.toBeNull();
+        await expect(
+          service.claimTranscribed(minutes(1)),
+        ).resolves.toMatchObject({ call: { unitalkCallId: 'retry' } });
+      });
+
+      it('ignores calls that are not transcribed', async () => {
+        await insert('pending');
+        await insert('done', { procStatus: ProcStatus.DONE });
+
+        await expect(service.claimTranscribed(now)).resolves.toBeNull();
+      });
+
+      it('never gives the same call twice', async () => {
+        await transcribed('one');
+
+        const claimed = await Promise.all([
+          service.claimTranscribed(now),
+          service.claimTranscribed(now),
+        ]);
+
+        expect(claimed.filter(Boolean)).toHaveLength(1);
+      });
+
+      it('gives null as the text of a call without a transcript', async () => {
+        await insert('bare', { procStatus: ProcStatus.TRANSCRIBED });
+
+        await expect(service.claimTranscribed(now)).resolves.toMatchObject({
+          text: null,
+        });
+      });
+    });
+
+    describe('finish', () => {
+      const claim = async () => {
+        await transcribed('one', { attempts: 1, error: 'old' });
+        const claimed = await service.claimTranscribed(now);
+        return claimed!.call;
+      };
+
+      it('writes the note and marks the call done', async () => {
+        const call = await claim();
+
+        await service.finish(call, note, minutes(1));
+
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.DONE,
+          hasContent: true,
+          callSummary: 'Клієнт питає про ПДВ',
+          isTechnical: true,
+          processedAt: minutes(1),
+          error: null,
+          processingStartedAt: null,
+          nextAttemptAt: null,
+          ticketId: null,
+        });
+        await expect(db.prisma.callTranscript.count()).resolves.toBe(1);
+      });
+
+      it('stores a call without content as it is', async () => {
+        const call = await claim();
+
+        await service.finish(call, {
+          has_content: false,
+          call_summary: '',
+          is_technical: false,
+        });
+
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.DONE,
+          hasContent: false,
+          callSummary: '',
+          isTechnical: false,
+          ticketId: null,
+        });
+      });
+
+      it('writes nothing when saving the note fails', async () => {
+        const call = await claim();
+
+        await expect(
+          service.finish(call, { ...note, is_technical: 'x' as never }),
+        ).rejects.toThrow();
+
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.SUMMARIZING,
+          hasContent: null,
+          callSummary: null,
+          processedAt: null,
+        });
+      });
+
+      it('ignores a late result of an attempt that was released', async () => {
+        const call = await claim();
+        await service.releaseStale(minutes(11));
+
+        await expect(service.finish(call, note)).resolves.toBe(false);
+
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.TRANSCRIBED,
+          hasContent: null,
+          callSummary: null,
+          error: 'interrupted',
+        });
+      });
+
+      it('ignores a late result after the call was claimed again', async () => {
+        const call = await claim();
+        await service.releaseStale(minutes(11));
+        await service.claimTranscribed(minutes(22));
+
+        await service.finish(call, note);
+
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.SUMMARIZING,
+          processingStartedAt: minutes(22),
+          hasContent: null,
+        });
+      });
+    });
+
+    it('returns a hung summarizing call to transcribed with its transcript', async () => {
+      const call = await transcribed('hung');
+      await service.claimTranscribed(minutes(-11));
+
+      await expect(service.releaseStale(now)).resolves.toBe(1);
+
+      await expect(find('hung')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBED,
+        attempts: 1,
+        processingStartedAt: null,
+        nextAttemptAt: minutes(5),
+      });
+      await expect(
+        db.prisma.callTranscript.findUnique({ where: { callId: call.id } }),
+      ).resolves.toMatchObject({ text: 'text of hung' });
+    });
+
+    it('postpones a summarizing call without using up an attempt', async () => {
+      await transcribed('one');
+      const claimed = await service.claimTranscribed(now);
+
+      await service.postpone(claimed!.call, 'llm unavailable', now);
+
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBED,
+        attempts: 0,
+        nextAttemptAt: minutes(1),
+      });
+    });
+
+    it('fails after the third attempt and keeps the transcript', async () => {
+      const call = await transcribed('one', { attempts: 2 });
+      const claimed = await service.claimTranscribed(now);
+
+      await service.retryLater(claimed!.call, 'boom', now);
+
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.FAILED,
+        attempts: 3,
+        error: 'boom',
+        nextAttemptAt: null,
+      });
+      await expect(
+        db.prisma.callTranscript.findUnique({ where: { callId: call.id } }),
+      ).resolves.toMatchObject({ text: 'text of one' });
+    });
+  });
 });
