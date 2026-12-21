@@ -56,6 +56,7 @@ export class TicketsController {
         openedAt: ticket.openedAt.toISOString(),
         closedAt: ticket.closedAt?.toISOString() ?? null,
         updatedAt: ticket.updatedAt.toISOString(),
+        lastCallAt: ticket.lastCallAt.toISOString(),
         callsCount: ticket._count.calls,
         products: ticket.products
           .map(({ product }) => product.name)

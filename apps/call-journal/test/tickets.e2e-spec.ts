@@ -136,6 +136,7 @@ describe('GET /api/tickets (e2e)', () => {
           openedAt: T0.toISOString(),
           closedAt: T1.toISOString(),
           updatedAt: T2.toISOString(),
+          lastCallAt: T1.toISOString(),
           callsCount: 2,
           products: ['Product A'],
           requestType: 'Type A',
