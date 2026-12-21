@@ -142,6 +142,8 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
         { title: 'Тест В', edrpou: 12345678 },
         { title: 'Тест Г', edrpou: ' 12345678 ' },
         { title: 'Тест Д', edrpou: '1234567890' },
+        { title: 'Тест Е', edrpou: '123456789012' },
+        { title: 'Тест Є', edrpou: '1234567890123' },
       ],
       source: 'contact',
     });
@@ -152,6 +154,8 @@ describe('GatewayCompaniesProvider (D-61, D-62)', () => {
       { title: 'Тест В', edrpou: null },
       { title: 'Тест Г', edrpou: '12345678' },
       { title: 'Тест Д', edrpou: '1234567890' },
+      { title: 'Тест Е', edrpou: '123456789012' },
+      { title: 'Тест Є', edrpou: null },
     ]);
   });
 
