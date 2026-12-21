@@ -296,11 +296,21 @@ describe('prompts', () => {
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain('чого не сказано — не додавай');
       expect(ANALYSIS_INSTRUCTIONS).not.toContain('3-5 речень');
-      expect(NOTE_INSTRUCTIONS).toContain('1-3 короткі речення');
+      expect(NOTE_INSTRUCTIONS).toContain('1-2 короткі речення');
       expect(NOTE_INSTRUCTIONS).toContain(
         '«питання → що зроблено → результат»',
       );
       expect(NOTE_INSTRUCTIONS).toContain('Не пиши обіцянок і планів');
+      expect(NOTE_INSTRUCTIONS).not.toContain('1-3 короткі речення');
+    });
+
+    it('keeps form numbers and short error names, as the live notes do', () => {
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Номери форм і документів (1391105, 20-ОПП, ПН, РК) залишай',
+      );
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Приклади нотаток (так пишуть колеги',
+      );
     });
 
     it('asks for plain words a salesperson understands, without technical details', () => {
