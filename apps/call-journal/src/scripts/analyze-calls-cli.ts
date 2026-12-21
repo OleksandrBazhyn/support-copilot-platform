@@ -27,10 +27,15 @@ const numbers = (text: string, name: string): number[] =>
     return value;
   });
 
-const [limit, ...extra] = numbers(values.limit, '--limit');
-if (extra.length) throw new Error('--limit: expected one number');
 // an empty --ids is a mistake, not "not set"
 const ids = values.ids !== undefined ? numbers(values.ids, '--ids') : undefined;
+// --limit is ignored (and not checked) when --ids is given
+let limit = 20;
+if (ids === undefined) {
+  const [value, ...extra] = numbers(values.limit, '--limit');
+  if (extra.length) throw new Error('--limit: expected one number');
+  limit = value!;
+}
 
 const { DB_PATH, OPENAI_API_KEY, OPENAI_MODEL } = envSchema
   .pick({ DB_PATH: true, OPENAI_API_KEY: true, OPENAI_MODEL: true })
@@ -44,7 +49,7 @@ try {
   await analyzeCalls({
     prisma,
     model,
-    limit: limit!,
+    limit,
     ids,
     provider: new OpenAiLlmProvider({ key: OPENAI_API_KEY, model }),
     text: values.text,

@@ -28,21 +28,36 @@ type Field = (typeof FIELDS)[number];
 
 const show = (value: string | boolean | null): string =>
   value === null ? 'none' : String(value);
+// null in `calls.has_content` means the call is not processed yet
+const showHasContent = (value: boolean | null): string =>
+  value === null ? 'not processed' : String(value);
 const showProducts = (products: string[]): string =>
   `[${[...products].sort().join(', ')}]`;
 
 const describe = (result: Result): string =>
-  `has_content=${show(result.hasContent)}, status=${show(result.status)}, type=${show(result.type)}, products=${showProducts(result.products)}`;
+  `has_content=${showHasContent(result.hasContent)}, status=${show(result.status)}, type=${show(result.type)}, products=${showProducts(result.products)}`;
 
-const changedFields = (stored: Result, fresh: Result): Field[] => {
+// The ticket fields are not compared when the ticket is shared with other calls
+// (its status, type and products belong to the whole ticket) or when the new
+// answer has no content (it gives no ticket, D-23).
+const changedFields = (
+  stored: Result,
+  fresh: Result,
+  shared: boolean,
+): Field[] => {
   const same: Record<Field, boolean> = {
-    has_content: stored.hasContent === fresh.hasContent,
+    // null: not processed yet, nothing to compare
+    has_content:
+      stored.hasContent === null || stored.hasContent === fresh.hasContent,
     status: stored.status === fresh.status,
     type: stored.type === fresh.type,
     // the order of the products means nothing
     products: showProducts(stored.products) === showProducts(fresh.products),
   };
-  return FIELDS.filter((field) => !same[field]);
+  const compareTicket = !shared && fresh.hasContent === true;
+  return FIELDS.filter(
+    (field) => !same[field] && (field === 'has_content' || compareTicket),
+  );
 };
 
 const bump = (counts: Map<string, number>, key: string): void => {
@@ -76,6 +91,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
             hasContent: true,
             ticket: {
               select: {
+                _count: { select: { calls: true } },
                 status: true,
                 requestType: { select: { name: true } },
                 products: { select: { product: { select: { name: true } } } },
@@ -96,12 +112,22 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   let ok = 0;
   let errors = 0;
   let skipped = 0;
+  let notCompared = 0;
   let totalMs = 0;
   const statuses = new Map<string, number>();
   const types = new Map<string, number>();
   const changes = new Map<Field, number>();
 
   write(`model: ${options.model}; calls: ${rows.length}`);
+  if (options.ids) {
+    const found = new Set(rows.map((row) => row.callId));
+    const missing = [...new Set(options.ids)]
+      .filter((id) => !found.has(id))
+      .sort((a, b) => a - b);
+    if (missing.length > 0) {
+      write(`no transcript for ids: ${missing.join(', ')}`);
+    }
+  }
   write(
     'no candidate tickets are given: matching with an existing ticket is not checked',
   );
@@ -118,10 +144,13 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
       type: ticket?.requestType?.name ?? null,
       products: ticket?.products.map((item) => item.product.name) ?? [],
     };
+    // the status, type and products of the ticket belong to all its calls
+    const calls = ticket?._count.calls ?? 0;
+    const shared = calls > 1;
     write(
       ticket
-        ? `stored: ${describe(stored)}`
-        : `stored: no ticket, has_content=${show(stored.hasContent)}`,
+        ? `stored: ${describe(stored)}${shared ? `; shared ticket (${calls} calls): status, type, products not compared` : ''}`
+        : `stored: no ticket, has_content=${showHasContent(stored.hasContent)}`,
     );
     if (row.text.trim() === '') {
       // D-23: an empty transcript is decided without the LLM
@@ -159,14 +188,15 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
     write(
       `new:    ${describe(fresh)}, is_technical=${analysis.is_technical} (${ms} ms)`,
     );
-    const changed = changedFields(stored, fresh);
+    if (shared) notCompared += 1;
+    const changed = changedFields(stored, fresh, shared);
     if (changed.length > 0) write(`changed: ${changed.join(', ')}`);
     for (const field of changed) {
       changes.set(field, (changes.get(field) ?? 0) + 1);
     }
     if (fresh.hasContent) {
       bump(statuses, show(fresh.status));
-      bump(types, show(fresh.type));
+      bump(types, fresh.type ?? '(none)');
     }
     if (options.text) {
       write(`transcript: ${row.text}`);
@@ -185,5 +215,6 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
   write(
     `changed: ${FIELDS.map((field) => `${field} ${changes.get(field) ?? 0}`).join(', ')}`,
   );
+  write(`not compared (shared ticket): ${notCompared} calls`);
   write(`mean time: ${ok ? `${Math.round(totalMs / ok)} ms` : '-'}`);
 }

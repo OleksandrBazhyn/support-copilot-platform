@@ -261,8 +261,105 @@ describe('analyzeCalls', () => {
 
     await run();
 
-    expect(output()).toContain('stored: no ticket, has_content=none');
+    expect(output()).toContain('stored: no ticket, has_content=not processed');
     expect(output()).toContain('new:    has_content=true');
+  });
+
+  it('does not take null has_content (not processed yet) for a changed field', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-1', { ticketId: ticket.id });
+    replies.set('маркер-1', {
+      has_content: true,
+      ticket_status: 'DONE',
+      products: [productNames[0]!],
+      request_type: typeNames[0]!,
+    });
+
+    await run();
+
+    expect(output()).toContain(
+      `stored: has_content=not processed, status=IN_PROGRESS, type=${typeNames[0]}`,
+    );
+    expect(output()).toMatch(/^changed: status$/m);
+    expect(output()).toContain(
+      'changed: has_content 0, status 1, type 0, products 0',
+    );
+  });
+
+  it('does not compare status, type and products of a ticket with several calls', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+    await addCall(2, 'маркер-2', { hasContent: true, ticketId: ticket.id });
+    replies.set('маркер-1', {
+      has_content: true,
+      ticket_status: 'DONE',
+      products: [productNames[1]!],
+      request_type: typeNames[1]!,
+    });
+    replies.set('маркер-2', {
+      has_content: false,
+      ticket_status: 'DONE',
+      products: [],
+      request_type: null,
+    });
+
+    await run();
+
+    const text = output();
+    expect(text).toContain(
+      'shared ticket (2 calls): status, type, products not compared',
+    );
+    expect(text).not.toMatch(
+      /^changed: ([a-z_]+, )*(status|type|products)(, [a-z_]+)*$/m,
+    );
+    // has_content is still compared
+    expect(text).toMatch(/^changed: has_content$/m);
+    expect(text).toContain(
+      'changed: has_content 1, status 0, type 0, products 0',
+    );
+    expect(text).toContain('not compared (shared ticket): 2 calls');
+    // the histograms of the new answers go on
+    expect(text).toContain('new statuses: DONE: 1');
+  });
+
+  it('shows no shared mark for a ticket with one call', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, []);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+
+    await run();
+
+    expect(output()).not.toContain('shared ticket (');
+    expect(output()).toContain('not compared (shared ticket): 0 calls');
+  });
+
+  it('shows a call without content as none and keeps it out of the histograms', async () => {
+    const ticket = await addTicket('IN_PROGRESS', typeNames[0]!, [
+      productNames[0]!,
+    ]);
+    await addCall(1, 'маркер-1', { hasContent: true, ticketId: ticket.id });
+    replies.set('маркер-1', {
+      has_content: false,
+      ticket_status: 'DONE',
+      products: [productNames[1]!],
+      request_type: typeNames[1]!,
+    });
+
+    await run();
+
+    const text = output();
+    expect(text).toContain(
+      'new:    has_content=false, status=none, type=none, products=[], is_technical=false',
+    );
+    expect(text).toMatch(/^changed: has_content$/m);
+    expect(text).toContain(
+      'changed: has_content 1, status 0, type 0, products 0',
+    );
+    expect(text).toContain('new statuses: -');
+    expect(text).toContain('new types: -');
   });
 
   it('skips an empty transcript without a request', async () => {
@@ -310,7 +407,8 @@ describe('analyzeCalls', () => {
 
     expect(output()).toContain('new statuses: DONE: 1, IN_PROGRESS: 1');
     expect(output()).toContain(`${typeNames[0]}: 1`);
-    expect(output()).toContain('none: 1');
+    expect(output()).toContain('(none): 1');
+    expect(output()).not.toMatch(/(^|[ ,])none: /m);
   });
 
   it('takes the first calls with a transcript by id, up to the limit', async () => {
@@ -325,6 +423,17 @@ describe('analyzeCalls', () => {
     expect(output()).toContain(`call ${third.id} `);
     expect(requests).toHaveLength(2);
     expect(requests.some((r) => r.input.includes('маркер-4'))).toBe(false);
+    expect(output()).not.toContain('no transcript for ids');
+  });
+
+  it('names the ids without a transcript', async () => {
+    const first = await addCall(1, 'маркер-1');
+    const bare = await addCall(2, null);
+
+    await run({ ids: [9999, bare.id, first.id] });
+
+    expect(output()).toContain(`no transcript for ids: ${bare.id}, 9999`);
+    expect(requests).toHaveLength(1);
   });
 
   it('takes the named calls when ids are given', async () => {
