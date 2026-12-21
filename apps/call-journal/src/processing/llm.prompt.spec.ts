@@ -5,6 +5,15 @@ import {
 } from './llm.prompt.js';
 
 describe('prompts', () => {
+  // the note goes to the CRM under the name of the operator: it must not name
+  // the gender of the operator or of the client
+  it('asks for a note without gender, in both prompts', () => {
+    expect(NOTE_INSTRUCTIONS).toContain('Без роду');
+    expect(NOTE_INSTRUCTIONS).toContain('Про клієнта не вказуй статі');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду, як у call_summary');
+  });
+
   // ANALYSIS_INSTRUCTIONS is built from NOTE_INSTRUCTIONS by replacing one
   // phrase: if the intro of the note prompt changes, a replace that matches
   // nothing would go unnoticed
@@ -283,11 +292,23 @@ describe('prompts', () => {
         'Нове звернення (ticket_id = null): поверни порожній рядок',
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain(
-        'склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-3 речення (до 350 символів) у хронологічному порядку',
+        'склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-2 речення (до 220 символів) у хронологічному порядку',
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain('чого не сказано — не додавай');
       expect(ANALYSIS_INSTRUCTIONS).not.toContain('3-5 речень');
       expect(NOTE_INSTRUCTIONS).toContain('1-2 короткі речення');
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Не пиши пояснень причин, порад, цін і сум',
+      );
+    });
+
+    it('does not count a KEP issue or extension as technical by itself', () => {
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Видача чи продовження КЕП саме по собі не технічне',
+      );
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'вкажи в нотатці, що саме налаштовано',
+      );
     });
   });
 });
