@@ -5,6 +5,15 @@ import {
 } from './llm.prompt.js';
 
 describe('prompts', () => {
+  // the note goes to the CRM under the name of the operator: it must not name
+  // the gender of the operator or of the client
+  it('asks for a note without gender, in both prompts', () => {
+    expect(NOTE_INSTRUCTIONS).toContain('Без роду');
+    expect(NOTE_INSTRUCTIONS).toContain('Про клієнта не вказуй статі');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Без роду, як у call_summary');
+  });
+
   // ANALYSIS_INSTRUCTIONS is built from NOTE_INSTRUCTIONS by replacing one
   // phrase: if the intro of the note prompt changes, a replace that matches
   // nothing would go unnoticed
