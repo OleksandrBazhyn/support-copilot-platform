@@ -713,6 +713,33 @@ describe('CallsService queue', () => {
         await expect(db.prisma.callTranscript.count()).resolves.toBe(1);
       });
 
+      it('takes the summary of a new ticket from the call when the model leaves it empty (D-63)', async () => {
+        const call = await claim();
+
+        await service.finish(call, { ...note, ticket_summary: '  ' });
+
+        const ticket = await ticketOf(await idOf('one'));
+        expect(ticket.summary).toBe('Клієнт питає про ПДВ');
+      });
+
+      it('keeps the summary of a candidate when the model returns an empty one (D-63)', async () => {
+        const kept = await existing({});
+        const call = await claim('one');
+
+        await service.finish(call, {
+          ...note,
+          ticket_id: kept.id,
+          ticket_summary: '',
+          ticket_status: 'TASK_ASSIGNED',
+        });
+
+        expect(await idOf('one')).toBe(kept.id);
+        await expect(ticketOf(kept.id)).resolves.toMatchObject({
+          summary: 'Старе звернення',
+          status: TicketStatus.TASK_ASSIGNED,
+        });
+      });
+
       it('writes the categories of the first call', async () => {
         const { a, b, t1 } = await refs();
         const call = await claim();

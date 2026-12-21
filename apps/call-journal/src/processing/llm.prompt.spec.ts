@@ -216,6 +216,7 @@ describe('prompts', () => {
         status: 'DONE' as const,
         products: [],
         requestType: null,
+        calls: [],
       };
       const text = analysisInput({
         ...base,
@@ -227,6 +228,66 @@ describe('prompts', () => {
       });
       expect(text.match(/компанія: /g)).toHaveLength(1);
       expect(text).toContain('компанія: Тест ТОВ');
+    });
+
+    describe('calls of a candidate (D-63)', () => {
+      const candidate = {
+        id: 1,
+        summary: 'Тестова суть',
+        status: 'IN_PROGRESS' as const,
+        products: [],
+        requestType: null,
+        companyTitle: null,
+      };
+
+      it('lists the summaries oldest first, with the Kyiv time', () => {
+        const text = analysisInput({
+          ...base,
+          companies: [],
+          candidates: [
+            {
+              ...candidate,
+              calls: [
+                // summer: UTC+3
+                {
+                  startedAt: new Date('2026-07-01T09:05:00Z'),
+                  summary: 'Перший',
+                },
+                // winter: UTC+2, the next day in Kyiv
+                {
+                  startedAt: new Date('2026-12-20T22:30:00Z'),
+                  summary: 'Другий',
+                },
+              ],
+            },
+          ],
+        });
+        expect(text).toContain(
+          '  суть: Тестова суть\n  підсумки дзвінків (від найстаршого):\n    - 01.07.2026 12:05: Перший\n    - 21.12.2026 00:30: Другий\n  статус: IN_PROGRESS',
+        );
+      });
+
+      it('has no block without calls', () => {
+        const text = analysisInput({
+          ...base,
+          companies: [],
+          candidates: [{ ...candidate, calls: [] }],
+        });
+        expect(text).not.toContain('підсумки дзвінків');
+      });
+    });
+
+    it('asks for a short ticket summary from all the calls, and an empty one for a new ticket (D-63)', () => {
+      expect(ANALYSIS_INSTRUCTIONS).toContain('пиши коротко');
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'Нове звернення (ticket_id = null): поверни порожній рядок',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-3 речення (до 350 символів) у хронологічному порядку',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain('чого не сказано — не додавай');
+      expect(ANALYSIS_INSTRUCTIONS).not.toContain('3-5 речень');
+      expect(NOTE_INSTRUCTIONS).toContain('1-2 короткі речення');
     });
   });
 });

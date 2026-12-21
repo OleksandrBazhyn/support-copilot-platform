@@ -1,4 +1,4 @@
-import type { CallAnalysisInput } from './llm.provider.js';
+import type { CallAnalysisInput, CandidateTicket } from './llm.provider.js';
 
 // The text of the prompt lives apart from the adapter (D-51): the model
 // comparison (TEL-4.3) and another provider use the same words.
@@ -49,7 +49,10 @@ ticket_id: до якого з кандидатів належить цей дз�
 - Один дзвінок належить одному зверненню, навіть коли питань кілька: усі вони в одній суті.
 - При сумніві став null: зайвий рядок видно й можна злити, а хибно переписану суть звернення — ні.
 
-ticket_summary: суть звернення, 1-3 речення за схемою «проблема → що зроблено → результат», без імен, телефонів і кодів. Якщо дзвінок належить кандидату, перепиши суть з урахуванням попередньої суті й цього дзвінка, нічого суттєвого не втрачаючи.
+ticket_summary: суть звернення, нотатка в CRM: менеджер має зрозуміти її за кілька секунд, тому пиши коротко.
+- Нове звернення (ticket_id = null): поверни порожній рядок. Суть візьмуть із call_summary, окремо її писати не треба.
+- Дзвінок належить кандидату: склади суть заново з підсумків усіх його дзвінків і цього дзвінка, 1-3 речення (до 350 символів) у хронологічному порядку: проблема → що зробили → що очікується. Суттєве (причину, ключову дію, результат) не губи, дрібниці й повтори прибирай.
+- Без імен, телефонів і кодів. Пиши лише те, що є в підсумках і розмові; чого не сказано — не додавай.
 
 ticket_status: стан звернення після цього дзвінка.
 - DONE (Завершено): ні ми, ні інший виконавець (розробник, вендор, відділ) нічого не винні клієнтові після розмови. Це стан за замовчуванням: став DONE, якщо немає чіткої причини для іншого статусу. Питання розв'язано, або далі дію виконує сам клієнт (оплатити, приїхати, надіслати, спробувати, передзвонити «колись» чи за потреби). Дії клієнта звернення відкритим не тримають і нової справи не створюють. Обіцянка надіслати рахунок, лист чи документ — це DONE. Явне підтвердження клієнта словами не потрібне. Рішення «поки не робимо» без домовленості про наступний крок — не відкрита дія. Якщо клієнт сам піде перевіряти без нашої обіцянки — це його дія, DONE. Якщо проблему передано іншому виконавцю — це TASK_ASSIGNED, не DONE.
@@ -72,6 +75,30 @@ company_index: номер компанії зі списку «Компанії 
 - Дзвінок належить кандидату: обери ту саму компанію, що вказана в кандидата, якщо вона є в списку.
 - Лише номери зі списку.`;
 
+const KYIV_TIME = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: 'Europe/Kyiv',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+// dd.mm.yyyy hh:mm in Kyiv time, whatever the time zone of the server (D-63)
+const kyivTime = (date: Date): string => {
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    KYIV_TIME.formatToParts(date).find((p) => p.type === type)?.value ?? '';
+  return `${part('day')}.${part('month')}.${part('year')} ${part('hour')}:${part('minute')}`;
+};
+
+const callsBlock = (c: CandidateTicket): string =>
+  c.calls.length > 0
+    ? `\n  підсумки дзвінків (від найстаршого):\n${c.calls
+        .map((call) => `    - ${kyivTime(call.startedAt)}: ${call.summary}`)
+        .join('\n')}`
+    : '';
+
 const orNone = (items: string[]): string =>
   items.length > 0 ? items.join(', ') : 'немає';
 
@@ -81,7 +108,7 @@ export const analysisInput = (input: CallAnalysisInput): string => {
       ? input.candidates
           .map(
             (c) =>
-              `- id: ${c.id}\n  суть: ${c.summary}\n  статус: ${c.status}\n  продукти: ${orNone(c.products)}\n  тип: ${c.requestType ?? 'не визначено'}${c.companyTitle ? `\n  компанія: ${c.companyTitle}` : ''}`,
+              `- id: ${c.id}\n  суть: ${c.summary}${callsBlock(c)}\n  статус: ${c.status}\n  продукти: ${orNone(c.products)}\n  тип: ${c.requestType ?? 'не визначено'}${c.companyTitle ? `\n  компанія: ${c.companyTitle}` : ''}`,
           )
           .join('\n')
       : 'немає';
