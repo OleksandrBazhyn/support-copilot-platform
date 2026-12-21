@@ -1,7 +1,16 @@
 import { z } from 'zod';
-import { NOTE_INSTRUCTIONS, noteInput } from './llm.prompt.js';
 import {
+  ANALYSIS_INSTRUCTIONS,
+  NOTE_INSTRUCTIONS,
+  analysisInput,
+  noteInput,
+} from './llm.prompt.js';
+import {
+  TICKET_STATUSES,
+  callAnalysisSchema,
   callNoteSchema,
+  type CallAnalysis,
+  type CallAnalysisInput,
   type CallNote,
   type LlmProvider,
 } from './llm.provider.js';
@@ -32,6 +41,73 @@ const NOTE_FORMAT = {
     additionalProperties: false,
   },
 } as const;
+
+// an analysis has more fields (two summaries, lists): a bigger limit
+const MAX_ANALYSIS_TOKENS = 1000;
+
+interface Format {
+  type: 'json_schema';
+  name: string;
+  strict: true;
+  schema: object;
+}
+
+// Strict mode: all fields required, no extra ones. The lists of this call
+// become enums; a nullable value is an enum with null in it. An empty list
+// cannot be an enum, so no products = `maxItems: 0`. No allOf/oneOf/if.
+// Checked by a real request on gpt-6-luna, 21.12.2026 (D-53): with candidates,
+// without them, and with an empty reference.
+const analysisFormat = (input: CallAnalysisInput): Format => ({
+  type: 'json_schema',
+  name: 'call_analysis',
+  strict: true,
+  schema: {
+    type: 'object',
+    properties: {
+      has_content: { type: 'boolean' },
+      call_summary: { type: 'string' },
+      is_technical: { type: 'boolean' },
+      ticket_id: {
+        type: ['integer', 'null'],
+        enum: [...input.candidates.map((candidate) => candidate.id), null],
+      },
+      ticket_summary: { type: 'string' },
+      ticket_status: { type: 'string', enum: [...TICKET_STATUSES] },
+      products: {
+        type: 'array',
+        items:
+          input.products.length > 0
+            ? { type: 'string', enum: input.products.map((p) => p.name) }
+            : { type: 'string' },
+        ...(input.products.length > 0 ? {} : { maxItems: 0 }),
+      },
+      request_type: {
+        type: ['string', 'null'],
+        enum: [...input.requestTypes, null],
+      },
+    },
+    required: [
+      'has_content',
+      'call_summary',
+      'is_technical',
+      'ticket_id',
+      'ticket_summary',
+      'ticket_status',
+      'products',
+      'request_type',
+    ],
+    additionalProperties: false,
+  },
+});
+
+interface Task<T> {
+  instructions: string;
+  input: string;
+  format: object;
+  maxOutputTokens: number;
+  // throws when the text is not a valid answer
+  parse: (text: string) => T;
+}
 
 // only the parts of the Responses answer we read
 const answerSchema = z.object({
@@ -74,20 +150,41 @@ export class OpenAiLlmProvider implements LlmProvider {
     this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
   }
 
+  async writeNote(transcript: string): Promise<CallNote> {
+    return this.ask({
+      instructions: NOTE_INSTRUCTIONS,
+      input: noteInput(transcript),
+      format: NOTE_FORMAT,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      parse: (text) => callNoteSchema.parse(JSON.parse(text)),
+    });
+  }
+
+  async analyzeCall(input: CallAnalysisInput): Promise<CallAnalysis> {
+    const schema = callAnalysisSchema(input);
+    return this.ask({
+      instructions: ANALYSIS_INSTRUCTIONS,
+      input: analysisInput(input),
+      format: analysisFormat(input),
+      maxOutputTokens: MAX_ANALYSIS_TOKENS,
+      parse: (text) => schema.parse(JSON.parse(text)),
+    });
+  }
+
   // An invalid answer gets one repeat (the model may simply answer better the
   // next time). An outage or a refusal of the request does not: another try
   // would not help, and the queue repeats the call later anyway.
-  async writeNote(transcript: string): Promise<CallNote> {
+  private async ask<T>(task: Task<T>): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const note = await this.requestNote(transcript);
-      if (note) return note;
+      const result = await this.request(task);
+      if (result !== undefined) return result;
     }
     throw new ProcessingError('llm: invalid answer');
   }
 
-  // undefined: the answer is not a valid note
-  private async requestNote(transcript: string): Promise<CallNote | undefined> {
-    const { status, body } = await this.post(transcript);
+  // undefined: the answer is not valid
+  private async request<T>(task: Task<T>): Promise<T | undefined> {
+    const { status, body } = await this.post(task);
     if (status === 401 || status === 403) {
       throw new LlmAuthError('llm: key rejected');
     }
@@ -95,10 +192,10 @@ export class OpenAiLlmProvider implements LlmProvider {
       throw new LlmUnavailableError(`llm: unavailable, HTTP ${status}`);
     }
     if (status !== 200) throw new ProcessingError(`llm: HTTP ${status}`);
-    return this.noteOf(body);
+    return this.resultOf(body, task.parse);
   }
 
-  private noteOf(body: string): CallNote | undefined {
+  private resultOf<T>(body: string, parse: (text: string) => T): T | undefined {
     try {
       const answer = answerSchema.parse(JSON.parse(body));
       // a cut or failed answer may still hold well-formed but partial text
@@ -117,14 +214,14 @@ export class OpenAiLlmProvider implements LlmProvider {
         .filter((part) => part.type === 'output_text')
         .map((part) => part.text ?? '')
         .join('');
-      return callNoteSchema.parse(JSON.parse(text));
+      return parse(text);
     } catch {
       // a parser message may quote the text
       return undefined;
     }
   }
 
-  private async post(transcript: string): Promise<Answer> {
+  private async post(task: Task<unknown>): Promise<Answer> {
     try {
       const response = await fetch(this.endpoint, {
         method: 'POST',
@@ -137,10 +234,10 @@ export class OpenAiLlmProvider implements LlmProvider {
           // the transcript is not kept on the provider's side
           store: false,
           reasoning: { effort: 'none' },
-          text: { verbosity: 'low', format: NOTE_FORMAT },
-          max_output_tokens: MAX_OUTPUT_TOKENS,
-          instructions: NOTE_INSTRUCTIONS,
-          input: noteInput(transcript),
+          text: { verbosity: 'low', format: task.format },
+          max_output_tokens: task.maxOutputTokens,
+          instructions: task.instructions,
+          input: task.input,
         }),
         // the whole round trip, the body included
         signal: AbortSignal.timeout(this.timeoutMs),
