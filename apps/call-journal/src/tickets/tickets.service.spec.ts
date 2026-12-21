@@ -112,6 +112,31 @@ describe('TicketsService.findCandidates (D-20, D-60)', () => {
     expect(await ids()).toEqual(created.slice(0, 5).map((t) => t.id));
   });
 
+  it('keeps an open ticket among the candidates when five fresher closed ones exist (D-60)', async () => {
+    const open = await ticket(ago(10 * DAY_MS));
+    const closed = [];
+    for (let i = 1; i <= 5; i++) {
+      closed.push(await ticket(ago(i * DAY_MS), { status: TicketStatus.DONE }));
+    }
+    // open first, the rest of the five places go to the freshest closed ones;
+    // the result stays ordered by last call, newest first
+    expect(await ids()).toEqual([
+      ...closed.slice(0, 4).map((t) => t.id),
+      open.id,
+    ]);
+  });
+
+  it('takes at most five candidates in total, open ones first', async () => {
+    const open = [];
+    for (let i = 6; i <= 8; i++) open.push(await ticket(ago(i * DAY_MS)));
+    for (let i = 1; i <= 4; i++) {
+      await ticket(ago(i * DAY_MS), { status: TicketStatus.DONE });
+    }
+    const result = await ids();
+    expect(result).toHaveLength(5);
+    for (const t of open) expect(result).toContain(t.id);
+  });
+
   it('breaks ties by id descending', async () => {
     const a = await ticket(ago(DAY_MS));
     const b = await ticket(ago(DAY_MS));

@@ -168,7 +168,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
     }
   }
   write(
-    'no candidate tickets are given: matching with an existing ticket is not checked',
+    'no candidate tickets are given: matching with an existing ticket (open or closed) is not checked',
   );
   if (options.text) {
     write('WARNING: the output holds texts of the calls: do not share it');

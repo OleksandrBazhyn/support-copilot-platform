@@ -31,6 +31,12 @@ describe('prompts', () => {
     expect(NOTE_INSTRUCTIONS).not.toContain('Розмова лише з подяки');
   });
 
+  it('counts any new question or follow-up on a closed candidate as content (D-60)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'будь-яке нове питання, скарга чи продовження справи щодо закритого кандидата («дякую, працює, але ще одне щодо цього») — зміст і дзвінок цього кандидата',
+    );
+  });
+
   it('treats an offer of goods or services to us, spam and cold calls as without content (D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'пропозиція нам товарів чи послуг, спам, обзвін',

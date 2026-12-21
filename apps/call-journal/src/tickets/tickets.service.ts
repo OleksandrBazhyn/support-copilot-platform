@@ -48,7 +48,9 @@ export class TicketsService {
    * status, closed ones too (the model decides whether it is the same matter),
    * last call no older than TICKET_CANDIDATE_DAYS counted from the
    * call start (not from now: the queue may process a call late). The
-   * boundary is inclusive; there is no upper bound. The caller passes a
+   * boundary is inclusive; there is no upper bound. At most five in total:
+   * open tickets first, closed ones take the remaining places; the result is
+   * ordered by last call, newest first. The caller passes a
    * normalized phone (as in `Call.phone`) and a valid date: a phone in another
    * form simply finds nothing.
    */
@@ -59,18 +61,25 @@ export class TicketsService {
     const days = this.config.get('TICKET_CANDIDATE_DAYS', { infer: true });
     const since = new Date(callStartedAt.getTime() - days * DAY_MS);
 
-    const tickets = await this.prisma.ticket.findMany({
-      where: {
-        contact: phone,
-        lastCallAt: { gte: since },
-      },
-      orderBy: [{ lastCallAt: 'desc' }, { id: 'desc' }],
-      take: MAX_CANDIDATES,
-      include: {
-        requestType: true,
-        products: { include: { product: true } },
-      },
-    });
+    const find = (status: Prisma.TicketWhereInput['status'], take: number) =>
+      this.prisma.ticket.findMany({
+        where: { contact: phone, lastCallAt: { gte: since }, status },
+        orderBy: [{ lastCallAt: 'desc' }, { id: 'desc' }],
+        take,
+        include: {
+          requestType: true,
+          products: { include: { product: true } },
+        },
+      });
+    // open tickets have priority: closed ones only fill the free places
+    const open = await find({ not: TicketStatus.DONE }, MAX_CANDIDATES);
+    const closed =
+      open.length < MAX_CANDIDATES
+        ? await find(TicketStatus.DONE, MAX_CANDIDATES - open.length)
+        : [];
+    const tickets = [...open, ...closed].sort(
+      (a, b) => b.lastCallAt.getTime() - a.lastCallAt.getTime() || b.id - a.id,
+    );
 
     return tickets.map((ticket) => ({
       id: ticket.id,
@@ -112,25 +121,24 @@ export class TicketsService {
     const productIds = await this.productIds(tx, analysis.products);
     const requestTypeId = await this.requestTypeId(tx, analysis.request_type);
     const status = TicketStatus[analysis.ticket_status];
-    const closedAt = status === TicketStatus.DONE ? startedAt : null;
-
     const current =
       analysis.ticket_id === null
         ? null
         : await tx.ticket.findUnique({ where: { id: analysis.ticket_id } });
     if (current && current.contact === phone) {
+      // a call processed out of order does not move the date back (D-22)
+      const lastCallAt =
+        startedAt > current.lastCallAt ? startedAt : current.lastCallAt;
       await tx.ticket.update({
         where: { id: current.id },
         data: {
           summary: analysis.ticket_summary,
           status,
           updatedAt: now,
-          // a call processed out of order does not move the date back (D-22)
-          lastCallAt:
-            startedAt > current.lastCallAt ? startedAt : current.lastCallAt,
+          lastCallAt,
           isTechnical: current.isTechnical || analysis.is_technical,
           requestTypeId,
-          closedAt,
+          closedAt: status === TicketStatus.DONE ? lastCallAt : null,
           // the full set replaces the old one (D-21)
           products: {
             deleteMany: {},
@@ -148,7 +156,7 @@ export class TicketsService {
         status,
         openedAt: startedAt,
         lastCallAt: startedAt,
-        closedAt,
+        closedAt: status === TicketStatus.DONE ? startedAt : null,
         updatedAt: now,
         isTechnical: analysis.is_technical,
         requestTypeId,

@@ -827,6 +827,22 @@ describe('CallsService queue', () => {
         });
       });
 
+      it('keeps closed_at equal to last_call_at when a call processed out of order closes the ticket (D-22, D-60)', async () => {
+        const open = await existing({ lastCallAt: minutes(-10) });
+        const call = await claim('one', { startedAt: minutes(-60) });
+
+        await service.finish(call, {
+          ...note,
+          ticket_id: open.id,
+          ticket_status: 'DONE',
+        });
+
+        await expect(ticketOf(open.id)).resolves.toMatchObject({
+          lastCallAt: minutes(-10),
+          closedAt: minutes(-10),
+        });
+      });
+
       it('creates a ticket already closed when the first call ends it', async () => {
         const call = await claim('one', { startedAt: minutes(-30) });
 
