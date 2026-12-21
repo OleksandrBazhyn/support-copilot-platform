@@ -12,7 +12,7 @@ import {
 const TIMEOUT_MS = 40 * 1000;
 
 const MAX_COMPANIES = 20;
-const EDRPOU = /^(\d{8}|\d{10})$/;
+const EDRPOU = /^(\d{8}|\d{10}|\d{12})$/;
 
 // Only the general form is strict (D-61); one bad company does not cost the
 // others: a bad code becomes null, a company without a title is skipped.

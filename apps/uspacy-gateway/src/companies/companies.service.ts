@@ -6,6 +6,7 @@ import {
   searchByPhoneEndpoint,
   UspacyClient,
 } from '@support-copilot/uspacy-client';
+import { edrpouOf } from './edrpou.js';
 
 /** Contacts asked for companies; more would only multiply requests (D-61). */
 export const MAX_CONTACTS = 3;
@@ -25,8 +26,6 @@ export interface CompaniesByPhone {
 
 // the normalized phone of call-journal
 const PHONE = /^\d{12}$/;
-// EDRPOU is 8 digits, IPN 10; the field also holds free text
-const EDRPOU = /^(\d{8}|\d{10})$/;
 
 @Injectable()
 export class CompaniesService {
@@ -96,9 +95,3 @@ export class CompaniesService {
     return { companies: [], source: 'none' };
   }
 }
-
-const edrpouOf = (value: unknown): string | null => {
-  if (typeof value !== 'string' && typeof value !== 'number') return null;
-  const code = String(value).trim();
-  return EDRPOU.test(code) ? code : null;
-};

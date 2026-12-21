@@ -200,6 +200,47 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
     expect((await ask()).body).toEqual({ companies: [], source: 'none' });
   });
 
+  it('cleans a dirty EDRPOU field down to the code', async () => {
+    search([1]);
+    companies(1, [
+      company(10, 'Тест ТОВ', 'ЄДРПОУ 12 34 56 78 (основний)'),
+      company(11, 'Інша ТОВ', 123456789012),
+    ]);
+
+    const response = await ask();
+
+    expect(response.body.companies).toEqual([
+      { title: 'Тест ТОВ', edrpou: '12345678' },
+      { title: 'Інша ТОВ', edrpou: '123456789012' },
+    ]);
+    expect(response.text).not.toContain('основний');
+  });
+
+  // the rich text editor of Uspacy saves the field as HTML: this is the shape
+  // of a real company card (the code is a fixture)
+  it('reads the code out of an HTML fragment in the EDRPOU field', async () => {
+    search([1]);
+    companies(1, [
+      company(
+        10,
+        'Тест ТОВ',
+        '<span class="text__a" style="font-size: 14px;"><span style="font-size: 14px;">12345678</span></span>',
+      ),
+      company(11, 'Інша ТОВ', '<p>&nbsp;<b>1234567890</b>&nbsp;</p>'),
+      company(12, 'Без коду ТОВ', '<p><br></p>'),
+    ]);
+
+    const response = await ask();
+
+    expect(response.body.companies).toEqual([
+      { title: 'Тест ТОВ', edrpou: '12345678' },
+      { title: 'Інша ТОВ', edrpou: '1234567890' },
+      { title: 'Без коду ТОВ', edrpou: null },
+    ]);
+    // no markup in the answer
+    expect(response.text).not.toContain('<');
+  });
+
   it('reads a number in the EDRPOU field as digits', async () => {
     search([1]);
     companies(1, [company(10, 'Тест ТОВ', 12345678)]);
