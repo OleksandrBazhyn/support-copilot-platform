@@ -55,7 +55,8 @@ interface Format {
 // Strict mode: all fields required, no extra ones. The lists of this call
 // become enums; a nullable value is an enum with null in it. An empty list
 // cannot be an enum, so no products = `maxItems: 0`. No allOf/oneOf/if.
-// The shape is not checked by a real request yet.
+// Checked by a real request on gpt-6-luna, 21.12.2026 (D-53): with candidates,
+// without them, and with an empty reference.
 const analysisFormat = (input: CallAnalysisInput): Format => ({
   type: 'json_schema',
   name: 'call_analysis',
