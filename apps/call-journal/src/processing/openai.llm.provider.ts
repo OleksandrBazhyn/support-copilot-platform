@@ -130,6 +130,19 @@ const answerSchema = z.object({
   ),
 });
 
+// `incomplete_details.reason` (`max_output_tokens`, `content_filter`); anything
+// that is not a short code is dropped, so no text of the answer gets through
+const cutReason = (answer: z.infer<typeof answerSchema>): string => {
+  const details = answer.incomplete_details;
+  const reason =
+    typeof details === 'object' && details !== null && 'reason' in details
+      ? details.reason
+      : undefined;
+  return typeof reason === 'string' && /^[a-z_]{1,40}$/.test(reason)
+    ? ` (${reason})`
+    : '';
+};
+
 export interface OpenAiOptions {
   key: string;
   model: string;
@@ -179,8 +192,8 @@ export class OpenAiLlmProvider implements LlmProvider {
   }
 
   // An invalid answer gets one repeat (the model may simply answer better the
-  // next time). An outage or a refusal of the request does not: another try
-  // would not help, and the queue repeats the call later anyway.
+  // next time). An outage, a refusal of the request or a cut answer does not:
+  // another try would not help, and the queue repeats the call later anyway.
   private async ask<T>(task: Task<T>): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const result = await this.request(task);
@@ -203,14 +216,25 @@ export class OpenAiLlmProvider implements LlmProvider {
   }
 
   private resultOf<T>(body: string, parse: (text: string) => T): T | undefined {
+    let answer: z.infer<typeof answerSchema>;
     try {
-      const answer = answerSchema.parse(JSON.parse(body));
-      // a cut or failed answer may still hold well-formed but partial text
-      if (
-        (answer.status !== undefined && answer.status !== 'completed') ||
-        (answer.incomplete_details !== undefined &&
-          answer.incomplete_details !== null)
-      ) {
+      answer = answerSchema.parse(JSON.parse(body));
+    } catch {
+      // a parser message may quote the text
+      return undefined;
+    }
+    // Cut off (e.g. max_output_tokens): the same request would be cut again, so
+    // no repeat; the reason goes to the message, but only if it is a short code.
+    if (
+      answer.status === 'incomplete' ||
+      (answer.incomplete_details !== undefined &&
+        answer.incomplete_details !== null)
+    ) {
+      throw new ProcessingError(`llm: answer cut off${cutReason(answer)}`);
+    }
+    try {
+      // a failed answer may still hold well-formed but partial text
+      if (answer.status !== undefined && answer.status !== 'completed') {
         return undefined;
       }
       const parts = answer.output

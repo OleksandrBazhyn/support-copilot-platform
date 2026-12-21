@@ -17,6 +17,7 @@ import {
 } from './companies.provider.js';
 import {
   CompaniesUnavailableError,
+  LlmAuthError,
   LlmUnavailableError,
   ProcessingError,
   TranscriberUnavailableError,
@@ -154,7 +155,10 @@ export class ProcessingService implements OnModuleInit {
       this.logger.log(`${id}: ${written ? 'done' : 'result is late, dropped'}`);
     } catch (error) {
       const reason = reasonOf(error);
-      this.logger.warn(`${id}: ${reason}`);
+      // a rejected key does not pass by itself: `error` so that it can be told
+      // from the rest (the queue still waits, D-11)
+      if (error instanceof LlmAuthError) this.logger.error(`${id}: ${reason}`);
+      else this.logger.warn(`${id}: ${reason}`);
       if (
         error instanceof LlmUnavailableError ||
         error instanceof CompaniesUnavailableError

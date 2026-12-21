@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { CallsService } from '../calls/calls.service.js';
 import type { Env } from '../config/env.validation.js';
@@ -373,6 +374,36 @@ describe('ProcessingService', () => {
       );
       expect(callsService.retryLater).not.toHaveBeenCalled();
       expect(transcriber.transcribe).not.toHaveBeenCalled();
+    });
+
+    it('logs a rejected LLM key as an error, other unavailability as a warning', async () => {
+      const error = vi.spyOn(Logger.prototype, 'error').mockImplementation();
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation();
+      try {
+        claimed('Тестовий текст');
+        llm.analyzeCall.mockRejectedValue(new LlmUnavailableError('llm: down'));
+        await create().tick();
+        expect(error).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('llm: down'));
+
+        claimed('Тестовий текст');
+        llm.analyzeCall.mockRejectedValue(
+          new LlmAuthError('llm: key rejected'),
+        );
+        await create().tick();
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledWith(
+          expect.stringContaining('llm: key rejected'),
+        );
+        // the queue still waits (D-11)
+        expect(callsService.postpone).toHaveBeenLastCalledWith(
+          summarizing,
+          'llm: key rejected',
+        );
+      } finally {
+        error.mockRestore();
+        warn.mockRestore();
+      }
     });
 
     it('does not count an attempt while the gateway cannot give the companies (D-62)', async () => {
