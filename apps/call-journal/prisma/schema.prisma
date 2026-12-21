@@ -93,3 +93,21 @@ model Ticket {
   @@index([contact])
   @@map("tickets")
 }
+
+// довідник продуктів; description іде в промпт LLM (D-10, D-27)
+model Product {
+  id          Int     @id @default(autoincrement())
+  name        String  @unique
+  group       String?
+  description String?
+
+  @@map("products")
+}
+
+// довідник типів звернення (D-10)
+model RequestType {
+  id   Int    @id @default(autoincrement())
+  name String @unique
+
+  @@map("request_types")
+}
