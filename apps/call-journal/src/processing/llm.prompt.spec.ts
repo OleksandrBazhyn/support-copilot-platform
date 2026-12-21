@@ -26,4 +26,30 @@ describe('prompts', () => {
     // writeNote has no candidates: the rule would reject closing thanks there
     expect(NOTE_INSTRUCTIONS).not.toContain('Розмова лише з подяки');
   });
+
+  it('closes a ticket when the question is solved in the call, no client confirmation needed (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      "DONE (Завершено): питання розв'язано під час розмови й нічого не лишилось зробити",
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Явне підтвердження клієнта словами не потрібне',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain(
+      'Без підтвердження клієнта не став DONE',
+    );
+  });
+
+  it('keeps IN_PROGRESS for an explicitly unfinished action only (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'IN_PROGRESS (В роботі): лише коли розмова явно лишила незавершену дію',
+    );
+  });
+
+  it('chooses the request type by the main reason of the call (D-58)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Тип визначає головна причина дзвінка',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain('«Консультація»');
+    expect(ANALYSIS_INSTRUCTIONS).toContain('«Видача/продовження КЕП»');
+  });
 });
