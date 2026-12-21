@@ -26,6 +26,7 @@ export const ticketResponseSchema = z.strictObject({
   openedAt: z.iso.datetime(),
   closedAt: z.iso.datetime().nullable(),
   updatedAt: z.iso.datetime(),
+  lastCallAt: z.iso.datetime(),
   callsCount: z.number().int(),
   products: z.array(z.string()),
   requestType: z.string().nullable(),
