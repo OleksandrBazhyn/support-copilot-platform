@@ -254,13 +254,6 @@ describe('OpenAiLlmProvider', () => {
           ],
         }),
       ],
-      [
-        'an unfinished answer',
-        completed(technicalNote, {
-          status: 'incomplete',
-          incomplete_details: { reason: 'max_output_tokens' },
-        }),
-      ],
       ['a failed status', completed(technicalNote, { status: 'failed' })],
     ];
 
@@ -277,6 +270,49 @@ describe('OpenAiLlmProvider', () => {
         expectClean(error);
       },
     );
+
+    it.each([
+      ['max_output_tokens', 'llm: answer cut off (max_output_tokens)'],
+      [undefined, 'llm: answer cut off'],
+    ])(
+      'a cut answer (reason %s): no repeat, the reason in the message',
+      async (reason, message) => {
+        answers = [
+          reply(
+            200,
+            completed(technicalNote, {
+              status: 'incomplete',
+              incomplete_details: reason === undefined ? null : { reason },
+            }),
+          ),
+        ];
+
+        const error = await failureOf(provider().writeNote(TRANSCRIPT));
+
+        expect(error).toBeInstanceOf(ProcessingError);
+        expect(error).not.toBeInstanceOf(LlmUnavailableError);
+        expect(error.message).toBe(message);
+        expect(received).toHaveLength(1);
+        expectClean(error);
+      },
+    );
+
+    it('keeps free text of the cut reason out of the message', async () => {
+      answers = [
+        reply(
+          200,
+          completed(technicalNote, {
+            status: 'incomplete',
+            incomplete_details: { reason: 'secret-answer-text' },
+          }),
+        ),
+      ];
+
+      const error = await failureOf(provider().writeNote(TRANSCRIPT));
+
+      expect(error.message).toBe('llm: answer cut off');
+      expect(received).toHaveLength(1);
+    });
 
     it('succeeds when the repeat is valid', async () => {
       answers = [
