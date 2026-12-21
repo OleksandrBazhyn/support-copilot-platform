@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.validation.js';
 import { type Prisma, TicketStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { CallAnalysis } from '../processing/llm.provider.js';
+import type {
+  CallAnalysis,
+  CompanyOption,
+} from '../processing/llm.provider.js';
 import { ProcessingError } from '../processing/processing.errors.js';
 
 // D-20: the LLM sees at most five candidates
@@ -18,6 +21,8 @@ export interface TicketCandidate {
   products: string[];
   /** Request type name, null when it was not clear from the calls. */
   requestType: string | null;
+  /** Name of the company of the ticket, null when it is not known (D-62). */
+  companyTitle: string | null;
 }
 
 export interface TicketDictionaries {
@@ -32,6 +37,11 @@ export interface TicketApplication {
   startedAt: Date;
   /** The LLM's answer for a call with content (D-23). */
   analysis: CallAnalysis;
+  /**
+   * The list the model chose the company from (D-62). The company is taken
+   * from it by `analysis.company_index`, never from the model's own text.
+   */
+  companies: CompanyOption[];
   /** Time of the write: `updatedAt` of the ticket. */
   now: Date;
 }
@@ -87,6 +97,7 @@ export class TicketsService {
       status: ticket.status,
       products: ticket.products.map((link) => link.product.name),
       requestType: ticket.requestType?.name ?? null,
+      companyTitle: ticket.companyTitle,
     }));
   }
 
@@ -116,11 +127,12 @@ export class TicketsService {
    */
   async apply(
     tx: Prisma.TransactionClient,
-    { phone, startedAt, analysis, now }: TicketApplication,
+    { phone, startedAt, analysis, companies, now }: TicketApplication,
   ): Promise<number> {
     const productIds = await this.productIds(tx, analysis.products);
     const requestTypeId = await this.requestTypeId(tx, analysis.request_type);
     const status = TicketStatus[analysis.ticket_status];
+    const company = this.company(analysis.company_index, companies);
     const current =
       analysis.ticket_id === null
         ? null
@@ -138,6 +150,11 @@ export class TicketsService {
           lastCallAt,
           isTechnical: current.isTechnical || analysis.is_technical,
           requestTypeId,
+          // a chosen company replaces the old one; none chosen keeps it (D-62)
+          ...(company && {
+            edrpou: company.edrpou,
+            companyTitle: company.title,
+          }),
           closedAt: status === TicketStatus.DONE ? lastCallAt : null,
           // the full set replaces the old one (D-21)
           products: {
@@ -160,10 +177,22 @@ export class TicketsService {
         updatedAt: now,
         isTechnical: analysis.is_technical,
         requestTypeId,
+        edrpou: company?.edrpou ?? null,
+        companyTitle: company?.title ?? null,
         products: { create: productIds.map((productId) => ({ productId })) },
       },
     });
     return created.id;
+  }
+
+  // The model gives a number from 1; a number outside the list (or a list
+  // that is empty) is not an error: the company is simply not written (D-62).
+  private company(
+    index: number | null,
+    companies: CompanyOption[],
+  ): CompanyOption | null {
+    if (index === null || !Number.isInteger(index)) return null;
+    return companies[index - 1] ?? null;
   }
 
   private async productIds(

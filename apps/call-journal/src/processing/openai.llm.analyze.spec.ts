@@ -37,6 +37,7 @@ const input: CallAnalysisInput = {
       status: 'IN_PROGRESS',
       products: ['Звітність'],
       requestType: 'Помилка',
+      companyTitle: 'Тест ТОВ',
     },
     {
       id: 12,
@@ -44,6 +45,7 @@ const input: CallAnalysisInput = {
       status: 'TASK_ASSIGNED',
       products: [],
       requestType: null,
+      companyTitle: null,
     },
   ],
   products: [
@@ -51,12 +53,17 @@ const input: CallAnalysisInput = {
     { name: 'КЕП', description: null },
   ],
   requestTypes: ['Помилка', 'Консультація', 'Інше'],
+  companies: [
+    { title: 'Тест ТОВ', edrpou: '12345678' },
+    { title: 'Тест ФОП', edrpou: null },
+  ],
 };
 const noLists: CallAnalysisInput = {
   transcript: TRANSCRIPT,
   candidates: [],
   products: [],
   requestTypes: [],
+  companies: [],
 };
 
 const analysis = {
@@ -68,6 +75,7 @@ const analysis = {
   ticket_status: 'DONE',
   products: ['Звітність', 'КЕП'],
   request_type: 'Помилка',
+  company_index: 2,
 };
 const neutral = {
   has_content: false,
@@ -78,6 +86,7 @@ const neutral = {
   ticket_status: 'IN_PROGRESS',
   products: [],
   request_type: null,
+  company_index: null,
 };
 
 const withText = (text: string) =>
@@ -194,6 +203,15 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
         'Інше',
         null,
       ]);
+      // numbers from 1, like the numbered list in the input (D-62)
+      expect(schema.properties.company_index).toEqual({
+        type: ['integer', 'null'],
+        enum: [1, 2, null],
+      });
+      expect(body.input).toContain('Компанії клієнта:');
+      expect(body.input).toContain('1. Тест ТОВ, ЄДРПОУ: 12345678');
+      expect(body.input).toContain('2. Тест ФОП, ЄДРПОУ: немає');
+      expect(body.input).toContain('компанія: Тест ТОВ');
       expect(JSON.stringify(schema)).not.toMatch(
         /allOf|oneOf|"not"|"if"|anyOf/,
       );
@@ -235,6 +253,10 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
       const { schema } = JSON.parse(received[0]!.body).text.format;
       expect(schema.properties.ticket_id.enum).toEqual([null]);
       expect(schema.properties.request_type.enum).toEqual([null]);
+      expect(schema.properties.company_index.enum).toEqual([null]);
+      expect(JSON.parse(received[0]!.body).input).not.toContain(
+        'Компанії клієнта',
+      );
       expect(schema.properties.products.maxItems).toBe(0);
       expect(schema.properties.products.items.enum).toBeUndefined();
     });
@@ -258,6 +280,7 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
         ticket_id: null,
         products: [],
         request_type: null,
+        company_index: null,
       };
       answers = [reply(200, completed(value))];
 
@@ -277,6 +300,7 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
             ticket_status: 'DONE',
             products: ['КЕП'],
             request_type: 'Помилка',
+            company_index: 1,
           }),
         ),
       ];
@@ -294,6 +318,7 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
             ticket_status: 'UNPROCESSED',
             products: ['Невідомий'],
             request_type: 'Невідомий',
+            company_index: 99,
           }),
         ),
       ];
@@ -345,6 +370,23 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
       answers = [reply(200, completed(analysis))];
 
       const error = await failureOf(provider().analyzeCall(noLists));
+
+      expect(error).toBeInstanceOf(ProcessingError);
+      expect(received).toHaveLength(2);
+    });
+
+    it('keeps a company number outside the list: the writer ignores it (D-62)', async () => {
+      const value = { ...analysis, company_index: 99 };
+      answers = [reply(200, completed(value))];
+
+      await expect(provider().analyzeCall(input)).resolves.toEqual(value);
+      expect(received).toHaveLength(1);
+    });
+
+    it('a non-integer company number is invalid', async () => {
+      answers = [reply(200, completed({ ...analysis, company_index: 1.5 }))];
+
+      const error = await failureOf(provider().analyzeCall(input));
 
       expect(error).toBeInstanceOf(ProcessingError);
       expect(received).toHaveLength(2);

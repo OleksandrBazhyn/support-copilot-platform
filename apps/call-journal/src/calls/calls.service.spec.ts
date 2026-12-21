@@ -341,6 +341,7 @@ describe('CallsService queue', () => {
       ticket_status: 'IN_PROGRESS',
       products: [],
       request_type: null,
+      company_index: null,
     };
     const noContent: CallAnalysis = {
       has_content: false,
@@ -351,6 +352,7 @@ describe('CallsService queue', () => {
       ticket_status: 'IN_PROGRESS',
       products: [],
       request_type: null,
+      company_index: null,
     };
 
     const transcribed = async (
@@ -975,6 +977,147 @@ describe('CallsService queue', () => {
         expect(await idOf('one')).not.toBe(foreign.id);
         await expect(ticketOf(foreign.id)).resolves.toMatchObject({
           summary: 'Старе звернення',
+        });
+      });
+
+      describe('company of the ticket (D-62)', () => {
+        const list = [
+          { title: 'Тест ТОВ', edrpou: '12345678' },
+          { title: 'Тест ФОП', edrpou: null },
+        ];
+
+        it('writes the chosen company of the list to a new ticket', async () => {
+          const call = await claim();
+
+          await service.finish(call, { ...note, company_index: 1 }, now, list);
+
+          await expect(ticketOf(await idOf('one'))).resolves.toMatchObject({
+            edrpou: '12345678',
+            companyTitle: 'Тест ТОВ',
+          });
+        });
+
+        it('writes a company without a code as a title only', async () => {
+          const call = await claim();
+
+          await service.finish(call, { ...note, company_index: 2 }, now, list);
+
+          await expect(ticketOf(await idOf('one'))).resolves.toMatchObject({
+            edrpou: null,
+            companyTitle: 'Тест ФОП',
+          });
+        });
+
+        it.each([
+          ['null', null],
+          ['zero', 0],
+          ['past the list', 3],
+          ['negative', -1],
+          ['not an integer', 1.5],
+        ])('writes no company for an index that is %s', async (_c, index) => {
+          const call = await claim();
+
+          await expect(
+            service.finish(call, { ...note, company_index: index }, now, list),
+          ).resolves.toBe(true);
+
+          await expect(ticketOf(await idOf('one'))).resolves.toMatchObject({
+            edrpou: null,
+            companyTitle: null,
+          });
+        });
+
+        it('writes no company when the list is empty, and does not fail', async () => {
+          const call = await claim();
+
+          await expect(
+            service.finish(call, { ...note, company_index: 1 }, now, []),
+          ).resolves.toBe(true);
+
+          await expect(ticketOf(await idOf('one'))).resolves.toMatchObject({
+            edrpou: null,
+            companyTitle: null,
+          });
+        });
+
+        it('replaces the company of an existing ticket when the model chose one', async () => {
+          const old = await existing({
+            edrpou: '87654321',
+            companyTitle: 'Стара ТОВ',
+          });
+          const call = await claim();
+
+          await service.finish(
+            call,
+            { ...note, ticket_id: old.id, company_index: 1 },
+            now,
+            list,
+          );
+
+          await expect(ticketOf(old.id)).resolves.toMatchObject({
+            edrpou: '12345678',
+            companyTitle: 'Тест ТОВ',
+          });
+        });
+
+        it('keeps the company of an existing ticket when the model chose none', async () => {
+          const old = await existing({
+            edrpou: '87654321',
+            companyTitle: 'Стара ТОВ',
+          });
+          const call = await claim();
+
+          await service.finish(
+            call,
+            { ...note, ticket_id: old.id, company_index: null },
+            now,
+            list,
+          );
+
+          await expect(ticketOf(old.id)).resolves.toMatchObject({
+            edrpou: '87654321',
+            companyTitle: 'Стара ТОВ',
+          });
+        });
+
+        it('keeps the company of an existing ticket for an index outside the list', async () => {
+          const old = await existing({
+            edrpou: '87654321',
+            companyTitle: 'Стара ТОВ',
+          });
+          const call = await claim();
+
+          await service.finish(
+            call,
+            { ...note, ticket_id: old.id, company_index: 7 },
+            now,
+            list,
+          );
+
+          await expect(ticketOf(old.id)).resolves.toMatchObject({
+            edrpou: '87654321',
+            companyTitle: 'Стара ТОВ',
+          });
+        });
+
+        it('never stores a code that is not in our list (the model gave only a number)', async () => {
+          const call = await claim();
+
+          await service.finish(
+            call,
+            {
+              ...note,
+              company_index: 99,
+              // a field the model might add: the writer does not read it
+              ...({ edrpou: '99999999' } as object),
+            },
+            now,
+            list,
+          );
+
+          const ticket = await ticketOf(await idOf('one'));
+          expect(ticket.edrpou).toBeNull();
+          expect(ticket.companyTitle).toBeNull();
         });
       });
 

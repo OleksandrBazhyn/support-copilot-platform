@@ -207,6 +207,7 @@ export async function analyzeCalls(options: AnalyzeOptions): Promise<void> {
         analysis = await options.provider.analyzeCall({
           transcript: row.text,
           candidates: [],
+          companies: [],
           ...dictionaries,
         });
       } catch (error) {

@@ -42,6 +42,14 @@ export interface CandidateTicket {
   /** names of the products */
   products: string[];
   requestType: string | null;
+  /** Name of the company of the ticket (D-62), null when it is not known. */
+  companyTitle: string | null;
+}
+
+/** A company of the client, as the gateway gives it (D-61, D-62). */
+export interface CompanyOption {
+  title: string;
+  edrpou: string | null;
 }
 
 export interface CallAnalysisInput {
@@ -51,6 +59,12 @@ export interface CallAnalysisInput {
   products: Array<{ name: string; description: string | null }>;
   /** names of the request types */
   requestTypes: string[];
+  /**
+   * The companies of the client's phone. The model sees them numbered from 1
+   * and answers with the number (`company_index`); the values written to the
+   * ticket come from this list, never from the model (D-62).
+   */
+  companies: CompanyOption[];
 }
 
 export interface CallAnalysis {
@@ -62,6 +76,12 @@ export interface CallAnalysis {
   ticket_status: TicketStatusChoice;
   products: string[];
   request_type: string | null;
+  /**
+   * Number (from 1) of the company in `CallAnalysisInput.companies`, null =
+   * not clear. Not checked against the list here: the writer ignores a number
+   * outside it (D-62).
+   */
+  company_index: number | null;
 }
 
 // The lists of one call (candidates, products, types) are the only allowed
@@ -84,6 +104,7 @@ export const callAnalysisSchema = (input: CallAnalysisInput) => {
         ticket_status: z.string(),
         products: z.array(z.string()),
         request_type: z.string().nullable(),
+        company_index: z.number().int().nullable(),
       })
       .superRefine((value, context) => {
         if (!value.has_content) return;
@@ -115,6 +136,7 @@ export const callAnalysisSchema = (input: CallAnalysisInput) => {
               ticket_status: 'IN_PROGRESS',
               products: [],
               request_type: null,
+              company_index: null,
             },
       )
   );

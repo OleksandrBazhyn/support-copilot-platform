@@ -1,4 +1,8 @@
-import { ANALYSIS_INSTRUCTIONS, NOTE_INSTRUCTIONS } from './llm.prompt.js';
+import {
+  ANALYSIS_INSTRUCTIONS,
+  NOTE_INSTRUCTIONS,
+  analysisInput,
+} from './llm.prompt.js';
 
 describe('prompts', () => {
   // ANALYSIS_INSTRUCTIONS is built from NOTE_INSTRUCTIONS by replacing one
@@ -159,5 +163,70 @@ describe('prompts', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       '«Ліцензія/оплата» — коли суть справи саме ліцензія чи її оплата',
     );
+  });
+
+  describe('company (D-62)', () => {
+    it('explains company_index: one company, several, unclear, candidate', () => {
+      expect(ANALYSIS_INSTRUCTIONS).toContain('company_index: номер компанії');
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'Якщо у списку одна компанія, обери її, якщо розмова явно не про іншу.',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'за назвою чи кодом ЄДРПОУ, які прозвучали, або за контекстом розмови',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'хибна компанія гірша за порожню',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'обери ту саму компанію, що вказана в кандидата',
+      );
+      expect(NOTE_INSTRUCTIONS).not.toContain('company_index');
+    });
+
+    const base = {
+      transcript: 'Тестова розмова',
+      candidates: [],
+      products: [],
+      requestTypes: [],
+    };
+
+    it('lists the companies numbered from 1, with a code or "немає"', () => {
+      const text = analysisInput({
+        ...base,
+        companies: [
+          { title: 'Тест ТОВ', edrpou: '12345678' },
+          { title: 'Тест ФОП', edrpou: null },
+        ],
+      });
+      expect(text).toContain(
+        'Компанії клієнта:\n1. Тест ТОВ, ЄДРПОУ: 12345678\n2. Тест ФОП, ЄДРПОУ: немає',
+      );
+    });
+
+    it('has no company block without companies', () => {
+      expect(analysisInput({ ...base, companies: [] })).not.toContain(
+        'Компанії клієнта',
+      );
+    });
+
+    it('shows the company of a candidate only when it has one', () => {
+      const candidate = {
+        id: 1,
+        summary: 'Тестова суть',
+        status: 'DONE' as const,
+        products: [],
+        requestType: null,
+      };
+      const text = analysisInput({
+        ...base,
+        companies: [],
+        candidates: [
+          { ...candidate, companyTitle: 'Тест ТОВ' },
+          { ...candidate, id: 2, companyTitle: null },
+        ],
+      });
+      expect(text.match(/компанія: /g)).toHaveLength(1);
+      expect(text).toContain('компанія: Тест ТОВ');
+    });
   });
 });

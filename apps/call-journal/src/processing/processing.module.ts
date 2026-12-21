@@ -3,7 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { CallsModule } from '../calls/calls.module.js';
 import type { Env } from '../config/env.validation.js';
 import { TicketsModule } from '../tickets/tickets.module.js';
+import {
+  COMPANIES_PROVIDER,
+  type CompaniesProvider,
+} from './companies.provider.js';
 import { FallbackTranscriptionProvider } from './fallback.transcription.provider.js';
+import { GatewayCompaniesProvider } from './gateway.companies.provider.js';
 import { GatewayTranscriptionProvider } from './gateway.transcription.provider.js';
 import { LLM_PROVIDER, type LlmProvider } from './llm.provider.js';
 import { OpenAiLlmProvider } from './openai.llm.provider.js';
@@ -21,6 +26,20 @@ import { WhisperTranscriptionProvider } from './whisper.transcription.provider.j
 const unconfigured: TranscriptionProvider = {
   transcribe: () =>
     Promise.reject(new ProcessingError('gateway is not configured')),
+};
+
+// likewise for the companies: only with processing off can the gateway be unset
+const noCompanies: CompaniesProvider = {
+  companiesByPhone: () =>
+    Promise.reject(new ProcessingError('gateway is not configured')),
+};
+
+export const createCompanies = (
+  config: ConfigService<Env, true>,
+): CompaniesProvider => {
+  const url = config.get('USPACY_GATEWAY_URL', { infer: true });
+  const key = config.get('USPACY_GATEWAY_KEY', { infer: true });
+  return url && key ? new GatewayCompaniesProvider({ url, key }) : noCompanies;
 };
 
 // Whisper is a spare: without WHISPER_URL it is off (D-12)
@@ -62,6 +81,11 @@ export const createLlm = (config: ConfigService<Env, true>): LlmProvider => {
       provide: TRANSCRIPTION_PROVIDER,
       inject: [ConfigService, RecordingDownloader],
       useFactory: createTranscriber,
+    },
+    {
+      provide: COMPANIES_PROVIDER,
+      inject: [ConfigService],
+      useFactory: createCompanies,
     },
     {
       provide: LLM_PROVIDER,

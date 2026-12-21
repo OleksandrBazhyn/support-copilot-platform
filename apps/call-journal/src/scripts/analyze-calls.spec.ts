@@ -48,6 +48,7 @@ const analysis = (reply: Reply) => ({
             ticket_status: reply.ticket_status,
             products: reply.products,
             request_type: reply.request_type,
+            company_index: null,
           }),
         },
       ],
@@ -474,6 +475,8 @@ describe('analyzeCalls', () => {
       expect(input).toContain(name);
     }
     expect(input).toContain('маркер-1');
+    // the gateway is not called: no companies in the request (D-62)
+    expect(input).not.toContain('Компанії клієнта');
     expect(output()).toContain(
       'no candidate tickets are given: matching with an existing ticket (open or closed) is not checked',
     );
