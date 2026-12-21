@@ -18,7 +18,12 @@ describe('prompts', () => {
     expect(ANALYSIS_INSTRUCTIONS.startsWith(rest)).toBe(true);
   });
 
-  it('does not decide the thanks after closing yet (Q-TEL-1 is open)', () => {
-    expect(ANALYSIS_INSTRUCTIONS.toLowerCase()).not.toContain('подяк');
+  it('treats a thanks-only call as without content, unless it confirms a candidate (D-45)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain('Розмова лише з подяки');
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Якщо клієнт підтверджує, що вирішено проблему одного з кандидатів, зміст є',
+    );
+    // writeNote has no candidates: the rule would reject closing thanks there
+    expect(NOTE_INSTRUCTIONS).not.toContain('Розмова лише з подяки');
   });
 });
