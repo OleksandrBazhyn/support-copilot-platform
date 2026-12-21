@@ -10,5 +10,12 @@ export {
   type StoredToken,
   type TokenStore,
 } from './token-store.js';
+export {
+  contactCompaniesEndpoint,
+  COMPANIES_PAGE_SIZE,
+  EDRPOU_FIELD,
+  leadCompanyEndpoint,
+  searchByPhoneEndpoint,
+} from './companies.js';
 export { transcribeEndpoint, TRANSCRIBE_TIMEOUT_MS } from './transcribe.js';
 export type { UspacyHealth } from './health.js';

@@ -4,6 +4,10 @@ import type { AddressInfo } from 'node:net';
 export const SIGN_IN = '/auth/v1/auth/sign_in';
 export const TRANSCRIBE = '/ai-backend/v1/transcribe/';
 export const HEALTH = '/crm/v1/field_types';
+export const SEARCH = '/search/v1/search';
+export const contactCompaniesPath = (id: number) =>
+  `/crm/v1/entities/contacts/${id}/related/companies/`;
+export const leadPath = (id: number) => `/gateway/v1/leads/${id}`;
 
 export interface Received {
   method?: string;
@@ -37,6 +41,9 @@ const defaults = (): Record<string, Reply> => ({
   },
 });
 
+// replies are keyed by path: the query string (a phone, say) is not part of it
+const pathOf = (url = ''): string => url.split('?')[0]!;
+
 /** A stand-in for Uspacy on a local port: it records what it was asked. */
 export class FakeUspacy {
   requests: Received[] = [];
@@ -44,7 +51,7 @@ export class FakeUspacy {
   private server: Server | undefined;
 
   to(path: string): Received[] {
-    return this.requests.filter((request) => request.url === path);
+    return this.requests.filter((request) => pathOf(request.url) === path);
   }
 
   async start(): Promise<string> {
@@ -59,7 +66,7 @@ export class FakeUspacy {
       request.setEncoding('utf8');
       request.on('data', (chunk: string) => (received.body += chunk));
       request.on('end', () => {
-        const reply = this.replies[request.url ?? ''] ?? {
+        const reply = this.replies[pathOf(request.url)] ?? {
           status: 404,
           body: '',
         };
