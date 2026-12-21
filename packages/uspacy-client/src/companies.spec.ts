@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { UspacyClient } from './client.js';
 import {
+  companyCardEndpoint,
   contactCompaniesEndpoint,
   EDRPOU_FIELD,
   leadCompanyEndpoint,
@@ -138,6 +139,40 @@ describe('company endpoints', () => {
 
     expect(result).toEqual({ entity: { company_name: 'Тест ТОВ' } });
     expect(urls).toEqual(['GET /gateway/v1/leads/9']);
+  });
+
+  it('reads only the EDRPOU field of a company card, of any shape', async () => {
+    reply.body = {
+      entity: {
+        id: 5,
+        title: 'Тест ТОВ',
+        [EDRPOU_FIELD]: '<span>12345678</span>',
+        contacts: [{ id: 7 }],
+      },
+      timeline: {},
+    };
+
+    const result = await uspacy.call(companyCardEndpoint(5), undefined);
+
+    expect(result).toEqual({
+      entity: { [EDRPOU_FIELD]: '<span>12345678</span>' },
+    });
+    expect(urls).toEqual(['GET /gateway/v1/companies/5']);
+
+    reply.body = { entity: { [EDRPOU_FIELD]: 12345678 } };
+    expect(
+      (await uspacy.call(companyCardEndpoint(5), undefined)).entity[
+        EDRPOU_FIELD
+      ],
+    ).toBe(12345678);
+  });
+
+  it('accepts a company card without the EDRPOU field', async () => {
+    reply.body = { entity: { id: 5, title: 'Тест ТОВ' } };
+
+    const result = await uspacy.call(companyCardEndpoint(5), undefined);
+
+    expect(result.entity[EDRPOU_FIELD]).toBeUndefined();
   });
 
   it('reports a contract error without the URL, which holds the phone', async () => {

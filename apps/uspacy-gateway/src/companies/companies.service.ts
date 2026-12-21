@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  companyCardEndpoint,
   contactCompaniesEndpoint,
   EDRPOU_FIELD,
   leadCompanyEndpoint,
@@ -10,6 +11,8 @@ import { edrpouOf } from './edrpou.js';
 
 /** Contacts asked for companies; more would only multiply requests (D-61). */
 export const MAX_CONTACTS = 3;
+/** Companies of the search whose card is read (D-65). */
+export const MAX_SEARCH_COMPANIES = 5;
 /** Leads that are looked at; the first one only. */
 export const MAX_LEADS = 1;
 
@@ -70,17 +73,33 @@ export class CompaniesService {
       if (companies.length > 0) return { companies, source: 'contact' };
     }
 
-    // a company found by the phone itself has a title only (its card is not
-    // read, so there is no EDRPOU); one without a title is of no use
-    const seen = new Set<number>();
-    const found: CompanyByPhone[] = [];
+    // a company found by the phone itself: the search gives its title only,
+    // so the EDRPOU comes from its card (D-65); one without a title is of no
+    // use. A failed card fails the request, as a failed contact does.
+    const seenIds = new Set<number>();
+    const named: { id: number; title: string }[] = [];
     for (const company of data.companies) {
       const title = company.title?.trim();
-      if (!title || seen.has(company.id)) continue;
-      seen.add(company.id);
-      found.push({ title, edrpou: null });
+      if (!title || seenIds.has(company.id)) continue;
+      seenIds.add(company.id);
+      named.push({ id: company.id, title });
     }
-    if (found.length > 0) return { companies: found, source: 'company' };
+    if (named.length > 0) {
+      const cards = await Promise.all(
+        named
+          .slice(0, MAX_SEARCH_COMPANIES)
+          .map((company) =>
+            this.uspacy.call(companyCardEndpoint(company.id), undefined),
+          ),
+      );
+      return {
+        companies: cards.map(({ entity }, index) => ({
+          title: named[index]!.title,
+          edrpou: edrpouOf(entity[EDRPOU_FIELD]),
+        })),
+        source: 'company',
+      };
+    }
 
     for (const lead of data.leads.slice(0, MAX_LEADS)) {
       const { entity } = await this.uspacy.call(

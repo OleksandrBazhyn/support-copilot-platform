@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import { FIXTURE_KEYS } from './support/fixture-keys.js';
 import {
+  companyCardPath,
   contactCompaniesPath,
   FakeUspacy,
   FIXTURE_JWT,
@@ -25,6 +26,8 @@ const SECRETS = [
   'Інша ТОВ',
   'Лід ТОВ',
   'Пошук ТОВ',
+  'Картка ТОВ',
+  '12345678',
   KEY,
   PASSWORD,
   FIXTURE_JWT,
@@ -63,6 +66,14 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
     uspacy.replies[contactCompaniesPath(contactId)] = {
       status: 200,
       body: JSON.stringify({ data: list, meta: { total: list.length } }),
+    };
+  };
+  const card = (id: number, edrpou?: unknown) => {
+    uspacy.replies[companyCardPath(id)] = {
+      status: 200,
+      body: JSON.stringify({
+        entity: { id, title: 'Картка ТОВ', [EDRPOU_FIELD]: edrpou },
+      }),
     };
   };
   const lead = (id: number, companyName: string) => {
@@ -183,6 +194,7 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
   it('goes on to the companies of the search when a contact has no companies', async () => {
     search([1], [9], [{ id: 20, title: 'Пошук ТОВ' }]);
     companies(1, []);
+    card(20);
 
     const response = await ask();
 
@@ -298,6 +310,7 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
         { id: 21, title: 'Інша ТОВ' },
       ],
     );
+    card(21);
 
     const response = await ask();
 
@@ -311,6 +324,7 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
   it('prefers the companies of a contact to those the search found', async () => {
     search([1], [], [{ id: 20, title: 'Пошук ТОВ' }]);
     companies(1, [company(10, 'Тест ТОВ', '12345678')]);
+    card(20, '87654321');
 
     const response = await ask();
 
@@ -320,7 +334,7 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
     });
   });
 
-  it('uses the companies of the search, without EDRPOU, when there is no contact', async () => {
+  it('reads the EDRPOU of a company the search found from its card', async () => {
     search(
       [],
       [9],
@@ -328,19 +342,41 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
         { id: 20, title: 'Пошук ТОВ' },
         { id: 20, title: 'Пошук ТОВ' },
         { id: 21, title: 'Інша ТОВ' },
+        { id: 22, title: 'Лід ТОВ' },
       ],
     );
+    card(20, '12345678');
+    card(21, '<span style="x">12345678</span>');
+    card(22);
 
     const response = await ask();
 
     expect(response.body).toEqual({
       companies: [
-        { title: 'Пошук ТОВ', edrpou: null },
-        { title: 'Інша ТОВ', edrpou: null },
+        { title: 'Пошук ТОВ', edrpou: '12345678' },
+        { title: 'Інша ТОВ', edrpou: '12345678' },
+        { title: 'Лід ТОВ', edrpou: null },
       ],
       source: 'company',
     });
+    expect(uspacy.to(companyCardPath(20))).toHaveLength(1);
     expect(uspacy.to(leadPath(9))).toHaveLength(0);
+  });
+
+  it('asks for the cards of five companies at most', async () => {
+    search(
+      [],
+      [],
+      [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, title: 'Пошук ТОВ' })),
+    );
+    for (let id = 1; id <= 7; id++) card(id, '12345678');
+
+    const response = await ask();
+
+    expect(response.body.companies).toHaveLength(5);
+    expect(
+      uspacy.requests.filter((r) => r.url?.includes('/companies/')),
+    ).toHaveLength(5);
   });
 
   it.each([
@@ -435,6 +471,16 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
     it('answers 503 when the companies of a contact fail', async () => {
       search([1]);
       uspacy.replies[contactCompaniesPath(1)] = { status: 500, body: '' };
+
+      const response = await ask();
+
+      expect(response.status).toBe(503);
+      expectOnlyError(response, 'uspacy_unavailable');
+    });
+
+    it('answers 503 when the card of a company the search found fails', async () => {
+      search([], [], [{ id: 20, title: 'Тест ТОВ' }]);
+      uspacy.replies[companyCardPath(20)] = { status: 503, body: 'Тест ТОВ' };
 
       const response = await ask();
 
