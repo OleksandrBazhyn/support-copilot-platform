@@ -18,13 +18,46 @@ describe('prompts', () => {
     expect(ANALYSIS_INSTRUCTIONS.startsWith(rest)).toBe(true);
   });
 
-  it('treats a thanks-only call as without content, unless it confirms a candidate (D-45)', () => {
+  it('treats a thanks-only call as without content, unless it confirms an open candidate (D-45, D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain('Розмова лише з подяки');
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Якщо клієнт підтверджує, що вирішено проблему одного з кандидатів, зміст є',
+      'Якщо клієнт підтверджує, що вирішено проблему відкритого кандидата (статус не DONE), зміст є',
     );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'подяка, що стосується закритого кандидата (статус DONE), або без кандидата — без змісту',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain('у списку його немає');
     // writeNote has no candidates: the rule would reject closing thanks there
     expect(NOTE_INSTRUCTIONS).not.toContain('Розмова лише з подяки');
+  });
+
+  it('counts any new question or follow-up on a closed candidate as content (D-60)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'будь-яке нове питання, скарга чи продовження справи щодо закритого кандидата («дякую, працює, але ще одне щодо цього») — зміст і дзвінок цього кандидата',
+    );
+  });
+
+  it('treats an offer of goods or services to us, spam and cold calls as without content (D-60)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'пропозиція нам товарів чи послуг, спам, обзвін',
+    );
+    expect(NOTE_INSTRUCTIONS).toContain(
+      'пропозиція нам товарів чи послуг, спам, обзвін',
+    );
+  });
+
+  it('matches a call to a candidate by the same matter, a closed one too (D-60)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Кандидати можуть бути закриті (статус DONE)',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'клієнт дзвонить по тому самому питанню',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain('навіть якщо кандидат закритий');
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Нове питання, інша справа чи справа, запланована на потім — null',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain('При сумніві став null');
   });
 
   it('closes a ticket when our side owes the client nothing (D-59)', () => {
@@ -32,7 +65,10 @@ describe('prompts', () => {
       'DONE (Завершено): ні ми, ні інший виконавець (розробник, вендор, відділ) нічого не винні клієнтові після розмови',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'далі дію виконує сам клієнт (оплатити, приїхати, спробувати, передзвонити за потреби)',
+      'Це стан за замовчуванням: став DONE, якщо немає чіткої причини для іншого статусу',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'далі дію виконує сам клієнт (оплатити, приїхати, надіслати, спробувати, передзвонити «колись» чи за потреби)',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'Явне підтвердження клієнта словами не потрібне',
@@ -42,27 +78,36 @@ describe('prompts', () => {
     );
   });
 
-  it('does not keep a ticket open for an action of the client (D-59)', () => {
+  it('does not keep a ticket open for an action of the client (D-59, D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).not.toContain(
       'клієнт має надіслати чи спробувати щось і повідомити',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Очікування дії клієнта (оплати, візиту, дзвінка, спроби) звернення відкритим не тримає',
-    );
-  });
-
-  it('keeps a promise to check or report as not DONE, and the client checking as DONE (D-59)', () => {
-    expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Якщо ми обіцяли перевірити чи повідомити результат, це не DONE',
+      'Дії клієнта звернення відкритим не тримають і нової справи не створюють',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'клієнт сам піде перевіряти без нашої обіцянки — це його дія, DONE',
     );
   });
 
+  it('closes a ticket when we promise to send an invoice, a letter or a document (D-60)', () => {
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'Обіцянка надіслати рахунок, лист чи документ — це DONE',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain(
+      'обіцяли перевірити, передзвонити, надіслати рахунок',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain(
+      'ми винні — IN_PROGRESS. У DONE лишаються',
+    );
+  });
+
   it('gives TASK_ASSIGNED priority when another person does the action (D-58)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Якщо цю дію виконає інша особа (розробник, вендор, інший відділ), це TASK_ASSIGNED, а не IN_PROGRESS.',
+      'Якщо дію виконає інша особа (розробник, вендор, інший відділ), це TASK_ASSIGNED, а не IN_PROGRESS.',
+    );
+    expect(ANALYSIS_INSTRUCTIONS).toContain(
+      'TASK_ASSIGNED (Поставлено задачу): потрібна відповідь розробника, вендора чи іншого відділу',
     );
   });
 
@@ -72,9 +117,9 @@ describe('prompts', () => {
     );
   });
 
-  it('keeps IN_PROGRESS for what we owe the client only (D-59)', () => {
+  it('keeps IN_PROGRESS for our own unfinished action on the same matter, not an invoice or a letter (D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'IN_PROGRESS (В роботі): лише коли ми щось винні клієнтові: обіцяли перевірити, передзвонити, надіслати рахунок, документ чи лист, а ще не зробили',
+      "IN_PROGRESS (В роботі): лише коли розмова явно лишила нашу власну незавершену дію щодо цього ж питання, яка не є рахунком чи листом (наприклад, ми обіцяли самі з'ясувати й повідомити результат)",
     );
   });
 
@@ -86,15 +131,15 @@ describe('prompts', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain('«Видача/продовження КЕП»');
   });
 
-  it('says a visit, an invoice or a payment do not define the type, the matter does (D-59)', () => {
+  it('says a visit, an invoice or a payment do not define the type, the matter does (D-59, D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'Запис на візит, рахунок чи оплата самі тип не визначають: тип дає суть справи',
     );
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'видати КЕП — «Видача/продовження КЕП»',
     );
-    expect(ANALYSIS_INSTRUCTIONS).toContain(
-      '«Організаційне» — для справ без продукту чи технічного питання',
+    expect(ANALYSIS_INSTRUCTIONS).not.toContain(
+      'для справ без продукту чи технічного питання',
     );
   });
 
@@ -104,12 +149,9 @@ describe('prompts', () => {
     );
   });
 
-  it('keeps a ticket open when the client sends something we then act on (D-59)', () => {
+  it('limits «Організаційне» to a matter of booking, address, schedule or documents of our centre (D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'Якщо клієнт має щось надіслати чи показати, після чого ми самі маємо щось зробити (отримати документи й видати ключ, переглянути надісланий скріншот), ми винні — IN_PROGRESS',
-    );
-    expect(ANALYSIS_INSTRUCTIONS).toContain(
-      'У DONE лишаються дії клієнта, після яких нашої роботи вже немає (оплатити, приїхати, спробувати)',
+      '«Організаційне» — питання запису, адреси, графіка чи документів у нашому центрі',
     );
   });
 
