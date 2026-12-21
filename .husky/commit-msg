@@ -1,5 +1,6 @@
+# `\n` — буквальні символи в заголовку (так опубліковано коміт з трейлером): трейлер після них теж ловимо
 # ШІ не буває автором чи співавтором коміту (CLAUDE.md, «Git»)
-if grep -qiE '^[[:space:]]*co-authored-by:.*(claude|anthropic|openai|copilot|gpt|noreply@anthropic)|generated with|^[[:space:]]*claude-session:' "$1"; then
+if grep -qiE '(^|\\n)[[:space:]]*co-authored-by:.*(claude|anthropic|openai|copilot|gpt|noreply@anthropic)|generated with|(^|\\n)[[:space:]]*claude-session:' "$1"; then
   echo "commit-msg: прибери з повідомлення співавтора-ШІ, «Generated with» чи рядок «Claude-Session:»." >&2
   exit 1
 fi
