@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.validation.js';
-import { TicketStatus } from '../generated/prisma/client.js';
+import { type Prisma, TicketStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { CallAnalysis } from '../processing/llm.provider.js';
+import { ProcessingError } from '../processing/processing.errors.js';
 
 // D-20: the LLM sees at most five candidates
 const MAX_CANDIDATES = 5;
@@ -16,6 +18,22 @@ export interface TicketCandidate {
   products: string[];
   /** Request type name, null when it was not clear from the calls. */
   requestType: string | null;
+}
+
+export interface TicketDictionaries {
+  products: Array<{ name: string; description: string | null }>;
+  requestTypes: string[];
+}
+
+export interface TicketApplication {
+  /** Normalized phone of the call: the `contact` of a new ticket. */
+  phone: string;
+  /** Start of the call: the time of the ticket's last call and opening. */
+  startedAt: Date;
+  /** The LLM's answer for a call with content (D-23). */
+  analysis: CallAnalysis;
+  /** Time of the write: `updatedAt` of the ticket. */
+  now: Date;
 }
 
 @Injectable()
@@ -61,5 +79,111 @@ export class TicketsService {
       products: ticket.products.map((link) => link.product.name),
       requestType: ticket.requestType?.name ?? null,
     }));
+  }
+
+  /** The reference lists the LLM may choose from (D-27). */
+  async dictionaries(): Promise<TicketDictionaries> {
+    const [products, requestTypes] = await Promise.all([
+      this.prisma.product.findMany({ orderBy: { id: 'asc' } }),
+      this.prisma.requestType.findMany({ orderBy: { id: 'asc' } }),
+    ]);
+    return {
+      products: products.map(({ name, description }) => ({
+        name,
+        description,
+      })),
+      requestTypes: requestTypes.map(({ name }) => name),
+    };
+  }
+
+  /**
+   * Writes the result of a call with content to a ticket (D-20) and returns
+   * the id of the ticket the call belongs to. Opens no transaction: it runs in
+   * the caller's `tx`, so the ticket and the call's status change together
+   * (invariant 6). The ticket the LLM chose is updated; if it is gone, closed
+   * (D-45) or belongs to another phone, a new one is created. A name that is
+   * not in the reference fails the whole transaction.
+   */
+  async apply(
+    tx: Prisma.TransactionClient,
+    { phone, startedAt, analysis, now }: TicketApplication,
+  ): Promise<number> {
+    const productIds = await this.productIds(tx, analysis.products);
+    const requestTypeId = await this.requestTypeId(tx, analysis.request_type);
+    const status = TicketStatus[analysis.ticket_status];
+    const closedAt = status === TicketStatus.DONE ? startedAt : null;
+
+    const current =
+      analysis.ticket_id === null
+        ? null
+        : await tx.ticket.findUnique({ where: { id: analysis.ticket_id } });
+    if (
+      current &&
+      current.status !== TicketStatus.DONE &&
+      current.contact === phone
+    ) {
+      await tx.ticket.update({
+        where: { id: current.id },
+        data: {
+          summary: analysis.ticket_summary,
+          status,
+          updatedAt: now,
+          // a call processed out of order does not move the date back (D-22)
+          lastCallAt:
+            startedAt > current.lastCallAt ? startedAt : current.lastCallAt,
+          isTechnical: current.isTechnical || analysis.is_technical,
+          requestTypeId,
+          closedAt,
+          // the full set replaces the old one (D-21)
+          products: {
+            deleteMany: {},
+            create: productIds.map((productId) => ({ productId })),
+          },
+        },
+      });
+      return current.id;
+    }
+
+    const created = await tx.ticket.create({
+      data: {
+        contact: phone,
+        summary: analysis.ticket_summary,
+        status,
+        openedAt: startedAt,
+        lastCallAt: startedAt,
+        closedAt,
+        updatedAt: now,
+        isTechnical: analysis.is_technical,
+        requestTypeId,
+        products: { create: productIds.map((productId) => ({ productId })) },
+      },
+    });
+    return created.id;
+  }
+
+  private async productIds(
+    tx: Prisma.TransactionClient,
+    names: string[],
+  ): Promise<number[]> {
+    const unique = [...new Set(names)];
+    const found = await tx.product.findMany({
+      where: { name: { in: unique } },
+    });
+    // no name in the message: it comes from a model, not from us
+    if (found.length !== unique.length) {
+      throw new ProcessingError('product is not in the reference');
+    }
+    return found.map((product) => product.id);
+  }
+
+  private async requestTypeId(
+    tx: Prisma.TransactionClient,
+    name: string | null,
+  ): Promise<number | null> {
+    if (name === null) return null;
+    const found = await tx.requestType.findUnique({ where: { name } });
+    if (!found)
+      throw new ProcessingError('request type is not in the reference');
+    return found.id;
   }
 }

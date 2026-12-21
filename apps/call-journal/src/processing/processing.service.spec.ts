@@ -8,7 +8,9 @@ import {
   ProcessingError,
   TranscriberUnavailableError,
 } from './processing.errors.js';
+import type { TicketsService } from '../tickets/tickets.service.js';
 import { ProcessingService } from './processing.service.js';
+import type { CallAnalysis } from './llm.provider.js';
 
 describe('ProcessingService', () => {
   const call = {
@@ -28,12 +30,23 @@ describe('ProcessingService', () => {
   };
   const transcriber = { transcribe: vi.fn() };
   const llm = { writeNote: vi.fn(), analyzeCall: vi.fn() };
-  const note = {
+  const tickets = { findCandidates: vi.fn(), dictionaries: vi.fn() };
+  const analysis: CallAnalysis = {
     has_content: true,
     call_summary: 'Клієнт питає про ПДВ',
     is_technical: true,
+    ticket_id: null,
+    ticket_summary: 'Питання про ПДВ',
+    ticket_status: 'IN_PROGRESS',
+    products: [],
+    request_type: null,
   };
-  const summarizing = { ...call, procStatus: 'SUMMARIZING' } as Call;
+  const summarizing = {
+    ...call,
+    procStatus: 'SUMMARIZING',
+    phone: '380000000001',
+    startedAt: new Date('2026-01-15T10:00:00Z'),
+  } as Call;
   const create = () =>
     new ProcessingService(
       callsService as unknown as CallsService,
@@ -42,6 +55,7 @@ describe('ProcessingService', () => {
       } as unknown as ConfigService<Env, true>,
       transcriber,
       llm,
+      tickets as unknown as TicketsService,
     );
 
   beforeEach(() => {
@@ -49,7 +63,9 @@ describe('ProcessingService', () => {
     callsService.releaseStale.mockResolvedValue(0);
     callsService.claimNext.mockResolvedValue(call);
     callsService.claimTranscribed.mockResolvedValue(null);
-    llm.writeNote.mockResolvedValue(note);
+    llm.analyzeCall.mockResolvedValue(analysis);
+    tickets.findCandidates.mockResolvedValue([]);
+    tickets.dictionaries.mockResolvedValue({ products: [], requestTypes: [] });
     transcriber.transcribe.mockResolvedValue('Тестовий текст');
   });
 
@@ -128,23 +144,54 @@ describe('ProcessingService', () => {
         text,
       });
 
-    it('writes the note of the LLM and finishes the call', async () => {
+    it('asks the LLM about the call with its candidates and the reference, then finishes it', async () => {
       claimed('Тестовий текст');
+      const candidates = [
+        {
+          id: 7,
+          summary: 'Старе звернення',
+          status: 'IN_PROGRESS',
+          products: ['Продукт А'],
+          requestType: null,
+        },
+      ];
+      const dictionaries = {
+        products: [{ name: 'Продукт А', description: 'Опис' }],
+        requestTypes: ['Тип 1'],
+      };
+      tickets.findCandidates.mockResolvedValue(candidates);
+      tickets.dictionaries.mockResolvedValue(dictionaries);
 
       await create().tick();
 
-      expect(llm.writeNote).toHaveBeenCalledWith('Тестовий текст');
-      expect(callsService.finish).toHaveBeenCalledWith(summarizing, note);
+      expect(tickets.findCandidates).toHaveBeenCalledWith(
+        '380000000001',
+        summarizing.startedAt,
+      );
+      expect(llm.analyzeCall).toHaveBeenCalledWith({
+        transcript: 'Тестовий текст',
+        candidates,
+        ...dictionaries,
+      });
+      expect(llm.writeNote).not.toHaveBeenCalled();
+      expect(callsService.finish).toHaveBeenCalledWith(summarizing, analysis);
+    });
+
+    it('claims with the operators of the queue', async () => {
+      await create().tick();
+
+      expect(callsService.claimTranscribed).toHaveBeenCalledWith(['4550']);
     });
 
     it('keeps has_content = false of the LLM as it is', async () => {
       claimed('Автовідповідач');
       const silent = {
+        ...analysis,
         has_content: false,
         call_summary: '',
         is_technical: false,
       };
-      llm.writeNote.mockResolvedValue(silent);
+      llm.analyzeCall.mockResolvedValue(silent);
 
       await create().tick();
 
@@ -158,12 +205,52 @@ describe('ProcessingService', () => {
 
         await create().tick();
 
-        expect(llm.writeNote).not.toHaveBeenCalled();
+        expect(llm.analyzeCall).not.toHaveBeenCalled();
+        expect(tickets.findCandidates).not.toHaveBeenCalled();
         expect(callsService.finish).toHaveBeenCalledWith(summarizing, {
           has_content: false,
           call_summary: '',
           is_technical: false,
+          ticket_id: null,
+          ticket_summary: '',
+          ticket_status: 'IN_PROGRESS',
+          products: [],
+          request_type: null,
         });
+      },
+    );
+
+    it('finishes an empty call without a phone: it has no ticket to look for', async () => {
+      callsService.claimTranscribed.mockResolvedValue({
+        call: { ...summarizing, phone: null, startedAt: null },
+        text: '',
+      });
+
+      await create().tick();
+
+      expect(callsService.finish).toHaveBeenCalled();
+      expect(callsService.retryLater).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['phone', { phone: null }],
+      ['start time', { startedAt: null }],
+    ])(
+      'retries later a call with content that has no %s, without the LLM',
+      async (_c, missing) => {
+        callsService.claimTranscribed.mockResolvedValue({
+          call: { ...summarizing, ...missing },
+          text: 'Тестовий текст',
+        });
+
+        await create().tick();
+
+        expect(llm.analyzeCall).not.toHaveBeenCalled();
+        expect(callsService.finish).not.toHaveBeenCalled();
+        expect(callsService.retryLater).toHaveBeenCalledWith(
+          expect.anything(),
+          'call has no phone or start time',
+        );
       },
     );
 
@@ -181,7 +268,7 @@ describe('ProcessingService', () => {
 
       expect(callsService.claimTranscribed).toHaveBeenCalled();
       expect(transcriber.transcribe).toHaveBeenCalled();
-      expect(llm.writeNote).not.toHaveBeenCalled();
+      expect(llm.analyzeCall).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -189,7 +276,7 @@ describe('ProcessingService', () => {
       ['rejecting the key', new LlmAuthError('llm rejected the key')],
     ])('does not count an attempt while the LLM is %s', async (_c, error) => {
       claimed('Тестовий текст');
-      llm.writeNote.mockRejectedValue(error);
+      llm.analyzeCall.mockRejectedValue(error);
 
       await create().tick();
 
@@ -210,7 +297,7 @@ describe('ProcessingService', () => {
       ['a foreign error', new TypeError('may quote the text'), 'TypeError'],
     ])('retries later after %s', async (_c, error, reason) => {
       claimed('Тестовий текст');
-      llm.writeNote.mockRejectedValue(error);
+      llm.analyzeCall.mockRejectedValue(error);
 
       await create().tick();
 
@@ -224,7 +311,7 @@ describe('ProcessingService', () => {
 
       await create().tick();
 
-      expect(llm.writeNote).not.toHaveBeenCalled();
+      expect(llm.analyzeCall).not.toHaveBeenCalled();
       expect(callsService.finish).not.toHaveBeenCalled();
       expect(callsService.retryLater).toHaveBeenCalledWith(
         summarizing,
@@ -241,6 +328,7 @@ describe('ProcessingService', () => {
       } as unknown as ConfigService<Env, true>,
       transcriber,
       llm,
+      tickets as unknown as TicketsService,
     );
 
     await off.tick();
