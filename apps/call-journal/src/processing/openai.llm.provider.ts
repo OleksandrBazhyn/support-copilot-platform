@@ -22,8 +22,9 @@ import {
 
 const DEFAULT_BASE_URL = 'https://api.openai.com';
 const TIMEOUT_MS = 60 * 1000;
-// a note is a few sentences in JSON; too small a limit cuts the answer
-const MAX_OUTPUT_TOKENS = 500;
+// a note is up to ~500 characters of Ukrainian (D-72) in JSON; Cyrillic costs
+// many tokens, and too small a limit cuts the answer
+const MAX_OUTPUT_TOKENS = 800;
 
 // what the API must return; `strict` makes the model keep to it
 const NOTE_FORMAT = {
@@ -42,8 +43,9 @@ const NOTE_FORMAT = {
   },
 } as const;
 
-// an analysis has more fields (two summaries, lists): a bigger limit
-const MAX_ANALYSIS_TOKENS = 1000;
+// an analysis has more fields (two summaries of up to ~500 and ~600 characters,
+// lists, D-72): a bigger limit
+const MAX_ANALYSIS_TOKENS = 2000;
 
 interface Format {
   type: 'json_schema';
