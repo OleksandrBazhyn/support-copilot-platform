@@ -13,6 +13,7 @@ export default defineConfig({
       USPACY_DOMAIN: 'uspacy.example.test',
       USPACY_EMAIL: 'gateway@example.test',
       USPACY_PASSWORD: 'fixture-password',
+      USPACY_OWNER_ID: '7',
       GATEWAY_KEYS: FIXTURE_GATEWAY_KEYS,
       ALLOWED_AUDIO_HOSTS: 'audio.example.test',
     },

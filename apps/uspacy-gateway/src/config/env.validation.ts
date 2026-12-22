@@ -46,6 +46,12 @@ export const envSchema = z.object({
   USPACY_PASSWORD: z
     .string()
     .min(1, { message: 'USPACY_PASSWORD is required' }),
+  // the Uspacy user whose deals are counted (`GET /deals/created-count`): the
+  // numeric id of the person, not a secret but not for the repository either
+  USPACY_OWNER_ID: z.coerce
+    .number({ message: 'USPACY_OWNER_ID must be a positive whole number' })
+    .int({ message: 'USPACY_OWNER_ID must be a positive whole number' })
+    .positive({ message: 'USPACY_OWNER_ID must be a positive whole number' }),
   GATEWAY_KEYS: z
     .string()
     .transform(splitList)
