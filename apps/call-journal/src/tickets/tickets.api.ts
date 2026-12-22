@@ -37,3 +37,28 @@ export const ticketResponseSchema = z.strictObject({
 });
 
 export type TicketResponse = z.infer<typeof ticketResponseSchema>;
+
+// Fields the owner may fix by hand. Never the contact, the dates or the call
+// links: those come from the calls. A code is 8, 10 or 12 digits (D-64);
+// null clears a field.
+export const ticketPatchSchema = z.strictObject({
+  edrpou: z
+    .string()
+    .trim()
+    .regex(/^(\d{8}|\d{10}|\d{12})$/)
+    .nullable()
+    .optional(),
+  companyTitle: z.string().trim().min(1).max(300).nullable().optional(),
+  summary: z.string().trim().min(1).max(2000).optional(),
+  status: z.enum(TicketStatus).optional(),
+  isTechnical: z.boolean().optional(),
+});
+
+export type TicketPatch = z.infer<typeof ticketPatchSchema>;
+
+// digits only, so `1e3`, `1.5` and `-1` are not ids
+export const ticketIdSchema = z
+  .string()
+  .regex(/^\d{1,9}$/)
+  .transform(Number)
+  .pipe(z.number().int().positive());
