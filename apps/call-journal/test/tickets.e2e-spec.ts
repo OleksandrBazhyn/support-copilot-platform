@@ -15,7 +15,7 @@ const T0 = new Date('2026-01-15T10:00:00.000Z');
 const T1 = new Date('2026-01-15T11:00:00.000Z');
 const T2 = new Date('2026-01-15T12:00:00.000Z');
 
-describe('GET /api/tickets (e2e)', () => {
+describe('/api/tickets (e2e)', () => {
   let app: INestApplication<App>;
   let db: TestDatabase;
 
@@ -36,6 +36,12 @@ describe('GET /api/tickets (e2e)', () => {
     await app.close();
     await db.cleanup();
   });
+
+  const patch = (id: number | string, body: unknown, key: string = KEY) =>
+    request(app.getHttpServer())
+      .patch(`/api/tickets/${id}`)
+      .set('X-API-Key', key)
+      .send(body as object);
 
   const get = (query = '') =>
     request(app.getHttpServer())
@@ -178,6 +184,143 @@ describe('GET /api/tickets (e2e)', () => {
         },
       ]);
     });
+  });
+
+  describe('PATCH /api/tickets/:id', () => {
+    it('rejects a request without a key and a wrong key', async () => {
+      const ticket = await makeTicket(T0);
+      await request(app.getHttpServer())
+        .patch(`/api/tickets/${ticket.id}`)
+        .send({ edrpou: '12345678' })
+        .expect(401, { error: 'unauthorized' });
+      await patch(ticket.id, { edrpou: '12345678' }, `${KEY}x`).expect(401, {
+        error: 'unauthorized',
+      });
+      const row = await db.prisma.ticket.findUnique({
+        where: { id: ticket.id },
+      });
+      expect(row?.edrpou).toBeNull();
+    });
+
+    it('changes the given fields, answers like the list and moves updatedAt', async () => {
+      const ticket = await makeTicket(T0);
+
+      const response = await patch(ticket.id, {
+        edrpou: ' 12345678 ',
+        companyTitle: 'Fixture Co',
+        summary: 'New fixture summary',
+        isTechnical: false,
+      }).expect(200);
+
+      expect(response.body).toMatchObject({
+        id: ticket.id,
+        edrpou: '12345678',
+        companyTitle: 'Fixture Co',
+        summary: 'New fixture summary',
+        isTechnical: false,
+        status: 'IN_PROGRESS',
+        contact: '380000000001',
+      });
+      expect(Object.keys(response.body).sort()).toEqual(
+        Object.keys((await get().expect(200)).body[0]).sort(),
+      );
+      expect(new Date(response.body.updatedAt).getTime()).toBeGreaterThan(
+        T0.getTime(),
+      );
+    });
+
+    it('leaves the fields that were not given', async () => {
+      const ticket = await makeTicket(T0, { summary: 'Keep me' });
+
+      await patch(ticket.id, { edrpou: '1234567890' }).expect(200);
+
+      const row = await db.prisma.ticket.findUnique({
+        where: { id: ticket.id },
+      });
+      expect(row).toMatchObject({
+        summary: 'Keep me',
+        status: TicketStatus.IN_PROGRESS,
+        isTechnical: true,
+        edrpou: '1234567890',
+      });
+    });
+
+    it('clears the code and the company with null', async () => {
+      const ticket = await db.prisma.ticket.create({
+        data: {
+          contact: '380000000001',
+          summary: 'Fixture summary',
+          openedAt: T0,
+          lastCallAt: T0,
+          isTechnical: true,
+          edrpou: '12345678',
+          companyTitle: 'Fixture Co',
+        },
+      });
+
+      const response = await patch(ticket.id, {
+        edrpou: null,
+        companyTitle: null,
+      }).expect(200);
+
+      expect(response.body).toMatchObject({
+        edrpou: null,
+        companyTitle: null,
+      });
+    });
+
+    it('closes a ticket on the date of its last call and reopens it', async () => {
+      const ticket = await makeTicket(T0);
+
+      const closed = await patch(ticket.id, { status: 'DONE' }).expect(200);
+      expect(closed.body).toMatchObject({
+        status: 'DONE',
+        closedAt: T0.toISOString(),
+      });
+
+      const reopened = await patch(ticket.id, {
+        status: 'IN_PROGRESS',
+      }).expect(200);
+      expect(reopened.body).toMatchObject({
+        status: 'IN_PROGRESS',
+        closedAt: null,
+      });
+    });
+
+    it('answers 404 { error } for a ticket that is not there', async () => {
+      await patch(999999, { edrpou: '12345678' }).expect(404, {
+        error: 'ticket not found',
+      });
+    });
+
+    it.each([
+      ['a code of 9 digits', { edrpou: '123456789' }, 'edrpou'],
+      ['text in the code', { edrpou: 'abc12345678' }, 'edrpou'],
+      ['an empty summary', { summary: '  ' }, 'summary'],
+      ['an unknown status', { status: 'BOGUS' }, 'status'],
+      ['a non-boolean isTechnical', { isTechnical: 'yes' }, 'isTechnical'],
+      ['an unknown field', { contact: '380000000002' }, 'contact'],
+      ['an empty body', {}, 'body'],
+    ])('answers 400 { error } to %s', async (_case, body, field) => {
+      const ticket = await makeTicket(T0);
+
+      const response = await patch(ticket.id, body).expect(400);
+
+      expect(response.body).toEqual({ error: `invalid body: ${field}` });
+      const row = await db.prisma.ticket.findUnique({
+        where: { id: ticket.id },
+      });
+      expect(row?.updatedAt).toEqual(T0);
+    });
+
+    it.each(['abc', '0', '-1', '1.5'])(
+      'answers 400 to the id %s',
+      async (id) => {
+        await patch(id, { edrpou: '12345678' }).expect(400, {
+          error: 'invalid id',
+        });
+      },
+    );
   });
 
   describe('filters and order', () => {
