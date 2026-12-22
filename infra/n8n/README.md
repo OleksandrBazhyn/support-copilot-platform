@@ -34,12 +34,24 @@ Workflow-и лежать у git у `workflows/` (D-14): це JSON без сек�
 
 ### Імпорт
 1. У n8n: Workflows → меню → **Import from file** → `journal-to-sheet.json`.
-2. Підключення (credentials), їх імена в файлі: **Header Auth account** (`Name` = `X-API-Key`, `Value` = `N8N_API_KEY` з `apps/call-journal/.env`) і **Google Service Account account** (ключ service account з Google Cloud; таблицею треба поділитися з його адресою з роллю «Редактор»). Ключі лише в n8n, не в git.
+2. Підключення (credentials), їх імена в файлі: **Header Auth account CallJournal** (`Name` = `X-API-Key`, `Value` = `N8N_API_KEY` з `apps/call-journal/.env`) і **Google Sheets account** (Google OAuth2, обліковий запис із доступом «Редактор» до таблиць). Після імпорту виберіть їх у вузлах: ID підключень у файл не потрапляють. Ключі лише в n8n, не в git.
 3. У вузлах Google Sheets замініть `REPLACE_WITH_SPREADSHEET_URL` (журнал) і `REPLACE_WITH_SHARED_SPREADSHEET_URL` (спільна таблиця) на посилання на таблиці (режим By URL), а `REPLACE_WITH_RESPONSIBLE` у вузлі «Звернення техпідтримка» — на прізвище зі списку «Відповідальний».
 4. Опублікуйте workflow (Publish), інакше розклад не працює.
 
+## Години й дзвінки → таблиця звітності (`workflows/daily-hours-report.json`)
+
+У робочі дні о 17:20 за Києвом (cron `20 17 * * 1-5`) заповнює рядки днів в аркуші місяця таблиці звітності (назва аркуша за місяцем: «Грудень» тощо).
+
+**Гілка 1 — вчора й сьогодні** (стільки ж днів дає `GET /api/stats/daily?from&to`, D-70): для кожної дати від 21.12.2026 рядок за колонкою `Дата` (число дня) отримує `Виконано дзвінків` (усі дзвінки за київський день), `Закрито технічних зверень` (технічні звернення, створені того дня) і `Виписано рахунків` (`GET /deals/created-count?date=…` шлюзу, D-71; 0 лишається порожнім).
+
+**Гілка 2 — лише сьогодні:**
+- `Виконано завдань` — кількість рядків за сьогодні в аркуші «ІНШІ ПОСЛУГИ» таблиці журналу (0 лишає порожньо, наявне значення не перезаписується);
+- `WH` — якщо клітинка порожня: 8 мінус години з «ОБЛІК ВІДСУТНОСТІ» за сьогодні, де «Без вирахування» = «Ні». Якщо значення вже є (наприклад, вписали 6), воно лишається.
+
+Підключення: **Header Auth account CallJournal**, **Header Auth account Uspacy** (`Name` = `x-api-key`, значення — ключ пари `n8n:<ключ>` зі `GATEWAY_KEYS` шлюзу; це інший ключ, ніж `N8N_API_KEY`) і **Google Sheets account**. У вузлах замініть `REPLACE_WITH_REPORT_SPREADSHEET_URL` (таблиця звітності) і `REPLACE_WITH_SPREADSHEET_URL` (таблиця журналу, звідки читаються «ІНШІ ПОСЛУГИ» й «ОБЛІК ВІДСУТНОСТІ»). Шлюзу потрібен `USPACY_OWNER_ID`. Аркуш нового місяця створіть заздалегідь копією попереднього.
+
 ### Як оновити файл у git
-Після змін у n8n: меню workflow → **Download**; замініть файл, прибравши `meta.instanceId`, `id` у `credentials`, і посилання на таблицю (`REPLACE_WITH_SPREADSHEET_URL`, `REPLACE_WITH_SHARED_SPREADSHEET_URL`, `REPLACE_WITH_RESPONSIBLE`). Дані виконань (телефони) у файл не потрапляють, якщо немає закріплених даних (`pinData` має бути `{}`).
+Після змін у n8n: меню workflow → **Download**; замініть файл, прибравши `meta.instanceId`, `id` у `credentials`, і посилання на таблицю (`REPLACE_WITH_SPREADSHEET_URL`, `REPLACE_WITH_SHARED_SPREADSHEET_URL`, `REPLACE_WITH_REPORT_SPREADSHEET_URL`, `REPLACE_WITH_RESPONSIBLE`). Дані виконань (телефони) у файл не потрапляють, якщо немає закріплених даних (`pinData` має бути `{}`).
 
 ### Відомі обмеження (далі)
 - Дані виконань n8n містять телефони: у налаштуваннях workflow (Settings) потрібно вимкнути збереження успішних виконань; ще не виставлено.
