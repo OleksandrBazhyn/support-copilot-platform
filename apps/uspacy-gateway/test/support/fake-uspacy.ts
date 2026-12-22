@@ -7,6 +7,7 @@ export const HEALTH = '/crm/v1/field_types';
 export const SEARCH = '/search/v1/search';
 export const contactCompaniesPath = (id: number) =>
   `/crm/v1/entities/contacts/${id}/related/companies/`;
+export const DEALS = '/crm/v1/entities/deals/';
 export const leadPath = (id: number) => `/gateway/v1/leads/${id}`;
 export const companyCardPath = (id: number) => `/gateway/v1/companies/${id}`;
 

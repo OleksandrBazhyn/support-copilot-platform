@@ -6,6 +6,7 @@ const required = {
   USPACY_DOMAIN: 'company.example.test',
   USPACY_EMAIL: 'gateway@example.test',
   USPACY_PASSWORD: 'fixture-password',
+  USPACY_OWNER_ID: '7',
   GATEWAY_KEYS: `call-journal:${key('a')},n8n:${key('b')}`,
   ALLOWED_AUDIO_HOSTS: 'audio.example.test',
 };
@@ -28,6 +29,7 @@ describe('validateEnv', () => {
       USPACY_DOMAIN: 'company.example.test',
       USPACY_EMAIL: 'gateway@example.test',
       USPACY_PASSWORD: 'fixture-password',
+      USPACY_OWNER_ID: 7,
       GATEWAY_KEYS: [
         { name: 'call-journal', key: key('a') },
         { name: 'n8n', key: key('b') },
@@ -40,6 +42,7 @@ describe('validateEnv', () => {
     'USPACY_DOMAIN',
     'USPACY_EMAIL',
     'USPACY_PASSWORD',
+    'USPACY_OWNER_ID',
     'GATEWAY_KEYS',
     'ALLOWED_AUDIO_HOSTS',
   ])('requires %s', (name) => {
@@ -149,5 +152,11 @@ describe('validateEnv', () => {
   it('parses PORT as a number and rejects an out-of-range one', () => {
     expect(validateEnv({ ...required, PORT: '8080' }).PORT).toBe(8080);
     expect(() => validateEnv({ ...required, PORT: '70000' })).toThrow('PORT');
+  });
+
+  it.each(['0', '-3', '1.5', 'abc'])('rejects USPACY_OWNER_ID %s', (value) => {
+    expect(() => validateEnv({ ...required, USPACY_OWNER_ID: value })).toThrow(
+      'USPACY_OWNER_ID',
+    );
   });
 });
