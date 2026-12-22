@@ -28,6 +28,8 @@ export const ticketResponseSchema = z.strictObject({
   updatedAt: z.iso.datetime(),
   lastCallAt: z.iso.datetime(),
   callsCount: z.number().int(),
+  // talk time of the ticket's calls, seconds; a call without a duration adds 0
+  callSeconds: z.number().int().nonnegative(),
   products: z.array(z.string()),
   requestType: z.string().nullable(),
   edrpou: z.string().nullable(),

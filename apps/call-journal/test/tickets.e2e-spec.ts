@@ -112,17 +112,31 @@ describe('GET /api/tickets (e2e)', () => {
           products: { create: [{ productId: product.id }] },
         },
       });
-      for (const n of [1, 2]) {
+      // the second call has no known duration: it counts as a call, not as time
+      for (const [n, durationSec] of [
+        [1, 90],
+        [2, null],
+        [3, 45],
+      ] as const) {
         await db.prisma.call.create({
           data: {
             unitalkCallId: `100000000${n}`,
             rawPayload: {},
             ticketId: ticket.id,
+            durationSec,
           },
         });
       }
       // a call of another ticket must not be counted
-      await makeTicket(T0);
+      const other = await makeTicket(T0);
+      await db.prisma.call.create({
+        data: {
+          unitalkCallId: '1000000099',
+          rawPayload: {},
+          ticketId: other.id,
+          durationSec: 1000,
+        },
+      });
 
       const response = await get('?status=DONE').expect(200);
 
@@ -137,7 +151,8 @@ describe('GET /api/tickets (e2e)', () => {
           closedAt: T1.toISOString(),
           updatedAt: T2.toISOString(),
           lastCallAt: T1.toISOString(),
-          callsCount: 2,
+          callsCount: 3,
+          callSeconds: 135,
           products: ['Product A'],
           requestType: 'Type A',
           edrpou: '00000000',
@@ -155,6 +170,7 @@ describe('GET /api/tickets (e2e)', () => {
         {
           closedAt: null,
           callsCount: 0,
+          callSeconds: 0,
           products: [],
           requestType: null,
           edrpou: null,
