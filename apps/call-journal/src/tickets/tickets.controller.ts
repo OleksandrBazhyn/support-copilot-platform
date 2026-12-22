@@ -42,7 +42,7 @@ export class TicketsController {
       include: {
         requestType: { select: { name: true } },
         products: { select: { product: { select: { name: true } } } },
-        _count: { select: { calls: true } },
+        calls: { select: { durationSec: true } },
       },
     });
 
@@ -57,7 +57,11 @@ export class TicketsController {
         closedAt: ticket.closedAt?.toISOString() ?? null,
         updatedAt: ticket.updatedAt.toISOString(),
         lastCallAt: ticket.lastCallAt.toISOString(),
-        callsCount: ticket._count.calls,
+        callsCount: ticket.calls.length,
+        callSeconds: ticket.calls.reduce(
+          (sum, call) => sum + (call.durationSec ?? 0),
+          0,
+        ),
         products: ticket.products
           .map(({ product }) => product.name)
           .sort((a, b) => a.localeCompare(b)),
