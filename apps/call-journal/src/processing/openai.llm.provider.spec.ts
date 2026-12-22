@@ -112,7 +112,7 @@ describe('OpenAiLlmProvider', () => {
         model: MODEL,
         store: false,
         reasoning: { effort: 'none' },
-        max_output_tokens: 500,
+        max_output_tokens: 800,
         text: {
           verbosity: 'low',
           format: {

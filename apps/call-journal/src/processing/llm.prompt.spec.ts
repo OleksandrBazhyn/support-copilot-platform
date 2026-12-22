@@ -10,8 +10,13 @@ describe('prompts', () => {
   // gender is never named
   it('asks for the operator in the masculine singular for own actions, no client gender', () => {
     expect(NOTE_INSTRUCTIONS).toContain('Рід і число');
-    expect(NOTE_INSTRUCTIONS).toContain('«пояснив», «показав»');
+    expect(NOTE_INSTRUCTIONS).toContain('пояснив, показав, перевірив');
     expect(NOTE_INSTRUCTIONS).toContain('Про клієнта не вказуй статі');
+    expect(NOTE_INSTRUCTIONS).toContain('«хотіла»');
+    // what our side does later: «ми» or impersonal, not «повідомлю»
+    expect(NOTE_INSTRUCTIONS).toContain(
+      'а не «повідомлю», «надішлю», «передам колезі»',
+    );
     expect(ANALYSIS_INSTRUCTIONS).toContain('Рід і число, як у call_summary');
   });
 
@@ -288,21 +293,26 @@ describe('prompts', () => {
     });
 
     it('asks for a short ticket summary from all the calls, and an empty one for a new ticket (D-63)', () => {
-      expect(ANALYSIS_INSTRUCTIONS).toContain('пиши коротко');
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'нотатка в картку підприємства в CRM',
+      );
       expect(ANALYSIS_INSTRUCTIONS).toContain(
         'Нове звернення (ticket_id = null): поверни порожній рядок',
       );
       expect(ANALYSIS_INSTRUCTIONS).toContain(
-        'склади одну цілісну історію з підсумків усіх його дзвінків і цього дзвінка: не переказуй дзвінки по черзі й не склеюй їхні підсумки. Не більше двох речень (до 250 символів)',
+        'склади одну цілісну історію з підсумків усіх його дзвінків і цього дзвінка, у хронологічному порядку',
       );
-      expect(ANALYSIS_INSTRUCTIONS).toContain('чого не сказано — не додавай');
-      expect(ANALYSIS_INSTRUCTIONS).not.toContain('3-5 речень');
-      expect(NOTE_INSTRUCTIONS).toContain('1-2 короткі речення');
-      expect(NOTE_INSTRUCTIONS).toContain(
-        '«питання → що зроблено → результат»',
+      expect(ANALYSIS_INSTRUCTIONS).toContain('2-4 речення, до 600 символів');
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'чого не сказано, не додавай, причин не вигадуй',
       );
-      expect(NOTE_INSTRUCTIONS).toContain('Не пиши обіцянок і планів');
-      expect(NOTE_INSTRUCTIONS).not.toContain('1-3 короткі речення');
+      // D-72: the short-note limits of D-66 are gone
+      expect(NOTE_INSTRUCTIONS).toContain('80-250 символів');
+      expect(NOTE_INSTRUCTIONS).toContain('до 500 символів');
+      // what to leave out first, so the note stays short
+      expect(NOTE_INSTRUCTIONS).toContain('Не пиши другорядного');
+      expect(NOTE_INSTRUCTIONS).not.toContain('до 200 символів');
+      expect(NOTE_INSTRUCTIONS).not.toContain('Не пиши обіцянок і планів');
     });
 
     it('keeps KEP issue work and the visit wording out of the technical class and notes', () => {
@@ -311,9 +321,11 @@ describe('prompts', () => {
       );
       expect(NOTE_INSTRUCTIONS).toContain('«записано на перевидачу КЕП»');
       expect(NOTE_INSTRUCTIONS).toContain('Дату й час запису не пиши');
-      expect(NOTE_INSTRUCTIONS).toContain('порад клієнтові');
       expect(NOTE_INSTRUCTIONS).toContain(
-        'Пояснення оператора, чому щось так працює',
+        '«порекомендував записатися на перевидачу КЕП»',
+      );
+      expect(NOTE_INSTRUCTIONS).toContain(
+        'Перелік документів, які взяти на візит',
       );
       expect(NOTE_INSTRUCTIONS).toContain('Не пиши порожніх фраз без змісту');
       expect(NOTE_INSTRUCTIONS).toContain('Рахунок, який обіцяли надіслати');
@@ -321,7 +333,7 @@ describe('prompts', () => {
 
     it('keeps form numbers and short error names, as the live notes do', () => {
       expect(NOTE_INSTRUCTIONS).toContain(
-        'Номери форм і документів (1391105, 20-ОПП, ПН, РК) залишай',
+        'версія програми, назва помилки й форми (11.02.217, GetPrimaryDoc, 1391105, 20-ОПП, ПН, РК)',
       );
       expect(NOTE_INSTRUCTIONS).toContain(
         'Приклади нотаток (так пишуть колеги',
@@ -331,9 +343,87 @@ describe('prompts', () => {
     it('asks for plain words a salesperson understands, without technical details', () => {
       expect(NOTE_INSTRUCTIONS).toContain('менеджери з продажу');
       expect(NOTE_INSTRUCTIONS).toContain(
-        'Тексти й коди помилок, версії систем, протоколи й інші технічні подробиці не пиши',
+        'Довгі тексти й коди помилок, шляхи, налаштування переказуй своїми словами',
       );
       expect(NOTE_INSTRUCTIONS).not.toContain('версію, текст помилки');
+    });
+
+    describe('a note for the company card (D-72)', () => {
+      it('tells the story in order: the matter, what was done, how it ended, what is open', () => {
+        expect(NOTE_INSTRUCTIONS).toContain('1. З чим звернулися');
+        expect(NOTE_INSTRUCTIONS).toContain('2. Що робили');
+        expect(NOTE_INSTRUCTIONS).toContain(
+          '3. Чим закінчилось на кінець розмови',
+        );
+        expect(NOTE_INSTRUCTIONS).toContain('4. Що лишилось відкритим');
+        // the cause is written when it is established, and it explains the result
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'Якщо причину встановили, напиши її простими словами',
+        );
+      });
+
+      it('writes what is not done: what, why, whether it will be and who does it, only as said', () => {
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'що саме, чому (причина, названа в розмові), чи буде вона виконана й хто це робитиме',
+        );
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'Чого в розмові не сказано (хто, коли), не вигадуй',
+        );
+        // a next step is not added by habit
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'коли питання вирішено, нічого про майбутнє не пиши',
+        );
+        // an agreement of the call («наберуть, якщо...») is written as agreed
+        expect(NOTE_INSTRUCTIONS).toContain(
+          '«наберуть, якщо виникнуть питання»',
+        );
+      });
+
+      it('keeps the note true to the call: no promise as a done action, no guessed cause', () => {
+        expect(NOTE_INSTRUCTIONS).toContain('нотатка має відповідати розмові');
+        expect(NOTE_INSTRUCTIONS).toContain('припущення — на факт');
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'Обіцянку не видавай за виконану дію',
+        );
+        expect(NOTE_INSTRUCTIONS).toContain('не домислюй кінцівку');
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'Не пиши, що щось зроблено чи надіслано, якщо оператор лише збирається',
+        );
+      });
+
+      it('does not trust the roles of the transcript: who calls whom is written neutrally', () => {
+        expect(NOTE_INSTRUCTIONS).toContain('ролі легко переплутати');
+        expect(NOTE_INSTRUCTIONS).toContain('«домовилися про дзвінок завтра»');
+      });
+
+      it('names urgency and a state that differs between companies', () => {
+        expect(NOTE_INSTRUCTIONS).toContain(
+          'Терміновість і строки, названі в розмові, пиши',
+        );
+        expect(NOTE_INSTRUCTIONS).toContain('по якій саме що лишилось');
+      });
+
+      it('counts a thanks that confirms a result the closed candidate still lacks as content (D-72)', () => {
+        expect(ANALYSIS_INSTRUCTIONS).toContain(
+          'Те саме для закритого кандидата (DONE), якщо в його суті результат ще не названо',
+        );
+        // the old rule stays for a plain thanks
+        expect(ANALYSIS_INSTRUCTIONS).toContain(
+          'подяка, що стосується закритого кандидата (статус DONE), або без кандидата — без змісту',
+        );
+      });
+    });
+
+    it("does not treat the client's own administrator as a performer: that is the client's action, DONE (D-72)", () => {
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'Виконавець — лише з нашого боку',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'Адміністратор, ІТ-відділ чи підрядник клієнта — сторона клієнта',
+      );
+      expect(ANALYSIS_INSTRUCTIONS).toContain(
+        'звернення DONE, а не TASK_ASSIGNED',
+      );
     });
 
     it('keeps TASK_ASSIGNED while the candidate waits for the other side', () => {

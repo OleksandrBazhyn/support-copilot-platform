@@ -181,6 +181,8 @@ describe('OpenAiLlmProvider.analyzeCall', () => {
       expect(body.input).toContain('fixture-суть другого');
       expect(body.input).toContain('fixture-опис звітності');
       expect(body.instructions).toEqual(expect.any(String));
+      // D-72: two long summaries in Cyrillic; a lower limit cuts the answer
+      expect(body.max_output_tokens).toBe(2000);
 
       const { schema, name } = body.text.format;
       expect(name).toBe('call_analysis');
