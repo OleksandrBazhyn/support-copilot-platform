@@ -21,3 +21,43 @@ export {
 export { transcribeEndpoint, TRANSCRIBE_TIMEOUT_MS } from './transcribe.js';
 export type { UspacyHealth } from './health.js';
 export { createdDealsCountEndpoint } from './deals.js';
+export {
+  companiesByEdrpouEndpoint,
+  companyDealsEndpoint,
+  contactLeadsEndpoint,
+  contactsByEmailEndpoint,
+  contactsByPhoneEndpoint,
+  createEntityEndpoint,
+  deleteEntityEndpoint,
+  ENTITY_KINDS,
+  entityTablesEndpoint,
+  funnelsEndpoint,
+  getEntityEndpoint,
+  requisitesEndpoint,
+  updateEntityEndpoint,
+  usersEndpoint,
+  type EntityKind,
+} from './crm.js';
+export {
+  createNoteEndpoint,
+  deleteNoteEndpoint,
+  listNotesEndpoint,
+  noNotes,
+  noteBodyFor,
+  updateNoteEndpoint,
+  type NoteTarget,
+} from './notes.js';
+export {
+  addListProductEndpoint,
+  dealProductListEndpoint,
+  productEndpoint,
+  productsEndpoint,
+  updateProductListEndpoint,
+  type ListProduct,
+} from './products.js';
+export {
+  createDocumentEndpoint,
+  deleteDocumentEndpoint,
+  documentFilesEndpoint,
+  documentTemplatesEndpoint,
+} from './documents.js';
