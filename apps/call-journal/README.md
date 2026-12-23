@@ -270,6 +270,8 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
 
 Ручна правка звернення, з тим самим ключем `X-API-Key`. Тіло — JSON, хоча б одне поле з: `edrpou` (8, 10 або 12 цифр; `null` очищає), `companyTitle` (текст до 300 символів; `null` очищає), `summary` (непорожній текст до 2000), `status` (`IN_PROGRESS`, `TASK_ASSIGNED`, `DONE`, `UNPROCESSED`), `isTechnical` (`true`/`false`). Інші поля (телефон, дати, дзвінки) змінити не можна. Відповідь — звернення в тому самому вигляді, що в списку. `updatedAt` оновлюється, тож журнал і спільна таблиця підхоплять правку за наступний запуск. `DONE` ставить `closedAt` = `lastCallAt`, інший статус очищає `closedAt`.
 
+Query `?ifNoEdrpou=true` (D-78): правка робиться, лише якщо в звернення ще немає `edrpou`, інакше 409 `{ "error": "edrpou already set" }` і нічого не змінюється; так обробник прив'язки не затирає код, який поставили тим часом. Інше значення — 400.
+
 Помилки: 400 `{ "error": "invalid id" }` чи `{ "error": "invalid body: <поля>" }`, 404 `{ "error": "ticket not found" }`. Ручні поля автоматика не захищає (D-69): новий дзвінок по цьому зверненню може переписати `summary`, `status`, `isTechnical`; `edrpou` зберігається, поки модель не обрала іншу компанію.
 
 ## Розробка
