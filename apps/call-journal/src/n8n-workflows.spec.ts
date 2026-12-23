@@ -223,7 +223,7 @@ describe('crm-notes.json', () => {
     }) as { json: Record<string, unknown> };
   };
 
-  it('takes a ticket with a code that was closed between two hours and seven days ago', async () => {
+  it('takes a ticket with a code that was closed within the last seven days', async () => {
     const [item] = await ready([
       ticket({
         crmNotes: [{ entity: 'contacts', entityId: 5, noteId: 90 }],
@@ -244,7 +244,6 @@ describe('crm-notes.json', () => {
   });
 
   it.each([
-    ['closed less than two hours ago', { closedAt: closedAgo(1) }],
     ['closed more than seven days ago', { closedAt: closedAgo(24 * 8) }],
     ['closed before the start date', { closedAt: '2026-12-23T10:00:00.000Z' }],
     ['without a code', { edrpou: null }],
@@ -293,6 +292,14 @@ describe('crm-notes.json', () => {
     const many = Array.from({ length: 25 }, (_, i) => ticket({ id: i + 1 }));
 
     expect(await ready(many)).toHaveLength(20);
+  });
+
+  // D-82: no delay after the closing: the code gives the order (no code, no note)
+  // and a card that is not there yet holds the ticket for a day
+  it('takes a ticket at once, as soon as it is closed', async () => {
+    const items = await ready([ticket({ closedAt: closedAgo(0.01) })]);
+
+    expect(items).toHaveLength(1);
   });
 
   it('writes nothing until the start date is set', async () => {

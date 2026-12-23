@@ -1,14 +1,11 @@
 {
-  "name": "Журнал звернень → Google Sheets",
+  "name": "Заповнення звітів по зверненням",
   "nodes": [
     {
       "parameters": {},
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
-      "position": [
-        0,
-        0
-      ],
+      "position": [0, 0],
       "id": "a5025c47-4dcc-4473-8c50-6217bfd8f544",
       "name": "When clicking ‘Execute workflow’"
     },
@@ -25,10 +22,7 @@
       },
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
-      "position": [
-        0,
-        -144
-      ],
+      "position": [0, -144],
       "id": "a2d0102d-e820-4427-a1cb-f4e7d1fb8c00",
       "name": "Кожні 10 хв"
     },
@@ -50,10 +44,7 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [
-        208,
-        -64
-      ],
+      "position": [208, -64],
       "id": "97d74351-49c3-4466-be71-c29576a80e9e",
       "name": "Отримати всі звернення",
       "credentials": {
@@ -89,10 +80,7 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [
-        416,
-        -64
-      ],
+      "position": [416, -64],
       "id": "cddcb05b-4b94-4940-ab8f-5d583e523562",
       "name": "З дня запровадження системи"
     },
@@ -123,10 +111,7 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [
-        576,
-        -288
-      ],
+      "position": [576, -288],
       "id": "e16b8a07-cd51-4e99-a127-78144b62d164",
       "name": "Технічне?"
     },
@@ -156,9 +141,7 @@
             "Статус": "={{ {IN_PROGRESS:'В роботі', TASK_ASSIGNED:'Поставлено задачу', DONE:'Завершено'}[$json.status] }}",
             "Дата закриття": "={{ $json.closedAt ? DateTime.fromISO($json.closedAt, {zone:'Europe/Kyiv'}).toFormat('dd.MM.yyyy') : '' }}"
           },
-          "matchingColumns": [
-            "id"
-          ],
+          "matchingColumns": ["id"],
           "schema": [
             {
               "id": "Дата звернення",
@@ -288,10 +271,7 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [
-        800,
-        -304
-      ],
+      "position": [944, -304],
       "name": "Звернення техпідтримка",
       "id": "2b2562a8-27d4-4a6b-bb13-9ed253f8f7e7",
       "credentials": {
@@ -331,9 +311,7 @@
             "Закрито": "={{ $json.closedAt ? DateTime.fromISO($json.closedAt, {zone: 'Europe/Kyiv'}).toFormat('dd.MM.yyyy') : '' }}",
             "Останній дзвінок": "={{ $json.lastCallAt ? DateTime.fromISO($json.lastCallAt, {zone:'Europe/Kyiv'}).toFormat('dd.MM.yyyy') : '' }}"
           },
-          "matchingColumns": [
-            "id"
-          ],
+          "matchingColumns": ["id"],
           "schema": [
             {
               "id": "Дата",
@@ -483,10 +461,7 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [
-        800,
-        -64
-      ],
+      "position": [736, -64],
       "id": "79c9fb48-9a23-4e03-a026-168b694871db",
       "name": "Звітність за договором. Журнал звернень",
       "credentials": {
@@ -496,6 +471,7 @@
       }
     }
   ],
+  "pinData": {},
   "connections": {
     "When clicking ‘Execute workflow’": {
       "main": [
@@ -558,8 +534,18 @@
       ]
     }
   },
-  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveDataSuccessExecution": "none"
+  },
   "meta": {
     "templateCredsSetupCompleted": true
-  }
+  },
+  "nodeGroups": [],
+  "tags": []
 }
