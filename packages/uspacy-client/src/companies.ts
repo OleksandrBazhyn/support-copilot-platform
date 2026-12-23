@@ -52,8 +52,18 @@ const companyCardResponse = z.object({
   entity: z.object({ [EDRPOU_FIELD]: z.unknown().optional() }),
 });
 
+// `companies` are the cards the owner linked to the lead; Uspacy sends an empty
+// string instead of an empty list
 const leadResponse = z.object({
-  entity: z.object({ company_name: z.string().nullish() }),
+  entity: z.object({
+    company_name: z.string().nullish(),
+    companies: z
+      .union([
+        z.array(z.object({ id: z.number(), title: z.string().nullish() })),
+        z.literal(''),
+      ])
+      .nullish(),
+  }),
 });
 
 /** `phone` in the form `380XXXXXXXXX`. */

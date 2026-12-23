@@ -129,6 +129,24 @@ describe('company endpoints', () => {
     expect(url.searchParams.get('sort_by[updated_at]')).toBe('desc');
   });
 
+  it('reads only the title and the linked companies of a lead, id and title of each', async () => {
+    reply.body = {
+      entity: {
+        id: 9,
+        title: 'Лід',
+        company_name: '',
+        companies: [{ id: 41, title: 'Тест ТОВ', owner: 4, phone: '' }],
+      },
+      timeline: {},
+    };
+
+    const result = await uspacy.call(leadCompanyEndpoint(9), undefined);
+
+    expect(result).toEqual({
+      entity: { company_name: '', companies: [{ id: 41, title: 'Тест ТОВ' }] },
+    });
+  });
+
   it('reads only company_name of a lead', async () => {
     reply.body = {
       entity: { id: 9, title: 'Лід', company_name: 'Тест ТОВ', companies: '' },
@@ -137,7 +155,9 @@ describe('company endpoints', () => {
 
     const result = await uspacy.call(leadCompanyEndpoint(9), undefined);
 
-    expect(result).toEqual({ entity: { company_name: 'Тест ТОВ' } });
+    expect(result).toEqual({
+      entity: { company_name: 'Тест ТОВ', companies: '' },
+    });
     expect(urls).toEqual(['GET /gateway/v1/leads/9']);
   });
 

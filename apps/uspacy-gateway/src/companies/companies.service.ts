@@ -36,8 +36,8 @@ export class CompaniesService {
 
   /**
    * Companies of the contacts found by phone; when they have none, the
-   * companies the search itself found; then the company named on the first
-   * lead. Nothing but title and EDRPOU leaves the gateway. The phone and the
+   * companies the search itself found; then the companies linked to the first
+   * lead, else the company named on it. Nothing but title and EDRPOU leaves the gateway. The phone and the
    * titles are personal data: they are never put into an error or a log.
    */
   async byPhone(phone: unknown): Promise<CompaniesByPhone> {
@@ -106,6 +106,26 @@ export class CompaniesService {
         leadCompanyEndpoint(lead.id),
         undefined,
       );
+      // the companies the owner linked to the lead during the call come first:
+      // their cards have the EDRPOU; company_name is a title only
+      const linked = (Array.isArray(entity.companies) ? entity.companies : [])
+        .map((company) => ({ id: company.id, title: company.title?.trim() }))
+        .filter((company) => company.title)
+        .slice(0, MAX_SEARCH_COMPANIES);
+      if (linked.length > 0) {
+        const cards = await Promise.all(
+          linked.map((company) =>
+            this.uspacy.call(companyCardEndpoint(company.id), undefined),
+          ),
+        );
+        return {
+          companies: cards.map(({ entity: card }, index) => ({
+            title: linked[index]!.title!,
+            edrpou: edrpouOf(card[EDRPOU_FIELD]),
+          })),
+          source: 'lead',
+        };
+      }
       const title = entity.company_name?.trim();
       if (title) {
         return { companies: [{ title, edrpou: null }], source: 'lead' };
