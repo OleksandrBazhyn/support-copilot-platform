@@ -1,0 +1,140 @@
+{
+  "name": "Правка звернення через форму",
+  "nodes": [
+    {
+      "parameters": {
+        "authentication": "basicAuth",
+        "formTitle": "Правка звернення",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "id",
+              "fieldType": "number",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "edrpou"
+            },
+            {
+              "fieldLabel": "companyTitle"
+            },
+            {
+              "fieldLabel": "summary",
+              "fieldType": "textarea"
+            },
+            {
+              "fieldLabel": "status",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "IN_PROGRESS"
+                  },
+                  {
+                    "option": "TASK_ASSIGNED"
+                  },
+                  {
+                    "option": "DONE"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [-224, 0],
+      "id": "5941e58d-98cc-4516-9eb9-c334b86ca6e9",
+      "name": "On form submission",
+      "credentials": {
+        "httpBasicAuth": {
+          "name": "Basic Auth account Form"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6f1c2b0e-0a52-4d3e-9a64-1d0f6f6a0001",
+              "name": "ticketId",
+              "value": "={{ $json.id }}",
+              "type": "number"
+            },
+            {
+              "id": "6f1c2b0e-0a52-4d3e-9a64-1d0f6f6a0002",
+              "name": "body",
+              "value": "={{ Object.fromEntries(Object.entries({ edrpou: $json.edrpou, companyTitle: $json.companyTitle, summary: $json.summary, status: $json.status }).filter(([key, value]) => value !== undefined && value !== null && value !== '')) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [0, 0],
+      "id": "8bf89190-fe93-4050-8f8f-c96f29cd653b",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'http://call-journal:3000/api/tickets/' + $json.ticketId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [224, 0],
+      "id": "9ff12397-facd-4e87-9fb4-22044ced6355",
+      "name": "Виправити звернення",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account CallJournal"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Виправити звернення",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
