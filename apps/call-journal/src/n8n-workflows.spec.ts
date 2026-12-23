@@ -379,3 +379,109 @@ describe('crm-notes.json', () => {
     });
   });
 });
+
+// N8N-1: any workflow that fails tells the owner in Telegram. The message
+// holds names and a short error only: the data of the execution has phones.
+describe('error-to-telegram.json', () => {
+  const FILE = 'error-to-telegram.json';
+
+  const send = async (failure: unknown): Promise<string> => {
+    const workflow = await load(FILE);
+    const node = workflow.nodes.find((n) => n.name === 'Текст сповіщення');
+    const jsCode = node?.parameters['jsCode'] as string;
+    const out = runInNewContext(`(function () {\n${jsCode}\n})()`, {
+      $input: { first: () => ({ json: failure }) },
+    }) as Array<{ json: { text: string } }>;
+    expect(out).toHaveLength(1);
+    return out[0]!.json.text;
+  };
+
+  const failure = {
+    workflow: { id: 'w1', name: 'Нотатки звернень → CRM' },
+    execution: {
+      id: '77',
+      url: 'http://localhost:5678/workflow/w1/executions/77',
+      lastNodeExecuted: 'Записати нотатки',
+      error: { message: 'Request failed with status code 502', stack: 'at x' },
+    },
+  };
+
+  it('starts from the error trigger and ends in a Telegram message', async () => {
+    const workflow = await load(FILE);
+    expect(workflow.nodes.map((n) => n.type)).toEqual([
+      'n8n-nodes-base.errorTrigger',
+      'n8n-nodes-base.code',
+      'n8n-nodes-base.telegram',
+    ]);
+    expect(Object.keys(workflow.connections)).toEqual([
+      workflow.nodes[0]!.name,
+      workflow.nodes[1]!.name,
+    ]);
+  });
+
+  it('sends plain text without the mark of n8n, to a chat set on import', async () => {
+    const workflow = await load(FILE);
+    const telegram = workflow.nodes.find(
+      (n) => n.type === 'n8n-nodes-base.telegram',
+    );
+    expect(telegram?.parameters['chatId']).toBe('REPLACE_WITH_CHAT_ID');
+    expect(telegram?.parameters['text']).toBe('={{ $json.text }}');
+    // no parse_mode: a name or an error with a special character cannot break it
+    expect(telegram?.parameters['additionalFields']).toEqual({
+      appendAttribution: false,
+    });
+    expect(telegram?.credentials).toEqual({
+      telegramApi: { name: 'Telegram account' },
+    });
+  });
+
+  // one bot serves several projects: the first line tells which one
+  it('starts with the id of the service and says what happened', async () => {
+    const text = await send(failure);
+
+    expect(text.split('\n')[0]).toBe('[support-copilot] Збій у n8n');
+    expect(text).toContain('Workflow «Нотатки звернень → CRM» зупинився');
+    expect(text).toContain('на кроці «Записати нотатки»');
+  });
+
+  it('names the workflow, the node, the error and the execution', async () => {
+    const text = await send(failure);
+
+    expect(text).toContain('Нотатки звернень → CRM');
+    expect(text).toContain('Записати нотатки');
+    expect(text).toContain('Request failed with status code 502');
+    expect(text).toContain('http://localhost:5678/workflow/w1/executions/77');
+  });
+
+  it('leaves out the stack and masks a long number of the error, a phone', async () => {
+    const text = await send({
+      ...failure,
+      execution: {
+        ...failure.execution,
+        error: { message: 'no card for 380000000001', stack: 'at secret' },
+      },
+    });
+
+    expect(text).not.toContain('at secret');
+    expect(text).not.toContain('380000000001');
+    expect(text).toContain('no card for …');
+  });
+
+  it('cuts a long error, so one message stays short', async () => {
+    const text = await send({
+      ...failure,
+      execution: {
+        ...failure.execution,
+        error: { message: 'x'.repeat(1000) },
+      },
+    });
+
+    expect(text.length).toBeLessThan(600);
+  });
+
+  it('still sends something when the error has no execution', async () => {
+    const text = await send({ workflow: { name: 'Тест' } });
+
+    expect(text).toContain('Тест');
+  });
+});

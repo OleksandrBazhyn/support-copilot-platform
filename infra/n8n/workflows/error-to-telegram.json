@@ -1,0 +1,76 @@
+{
+  "name": "Сповіщення про збої → Telegram",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1001",
+      "name": "Збій workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// one bot may serve several projects: the id of the service opens every message\nconst SERVICE = 'support-copilot';\n// the owner sees names and a short error; the data of the execution (phones) never goes out\nconst { workflow, execution } = $input.first().json;\n// a number of nine digits or more is a phone: it is masked\nconst clean = (value, max) => String(value ?? '')\n  .replace(/\\d{9,}/g, '…')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .slice(0, max);\nconst node = clean(execution?.lastNodeExecuted, 100);\nconst lines = [\n  '[' + SERVICE + '] Збій у n8n',\n  'Workflow «' + clean(workflow?.name, 100) + '» зупинився' + (node ? ' на кроці «' + node + '»' : ''),\n  'Помилка: ' + clean(execution?.error?.message, 300),\n  execution?.url ? 'Виконання: ' + clean(execution.url, 200) : '',\n];\nreturn [{ json: { text: lines.filter(Boolean).join('\\n') } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [224, 0],
+      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1002",
+      "name": "Текст сповіщення"
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [448, 0],
+      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1003",
+      "name": "Сповістити в Telegram",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Збій workflow": {
+      "main": [
+        [
+          {
+            "node": "Текст сповіщення",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Текст сповіщення": {
+      "main": [
+        [
+          {
+            "node": "Сповістити в Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "saveDataSuccessExecution": "none"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
