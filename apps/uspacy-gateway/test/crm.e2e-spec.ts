@@ -415,8 +415,6 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
     const SEARCH = '/search/v1/search';
     const COMPANIES = '/crm/v1/entities/companies/';
     const COMMENTS = '/comments/v1/comments/';
-    const companiesOf = (contactId: number) =>
-      `/crm/v1/entities/contacts/${contactId}/related/companies/`;
     const found = (groups: Record<string, number[]>) =>
       reply({
         data: Object.fromEntries(
@@ -463,32 +461,185 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
       expect(response.status).toBe(200);
       expect(response.body).toEqual({
         result: 'written',
-        target: { entity: 'companies', id: 41 },
-        note_id: 90,
+        notes: [
+          {
+            target: { entity: 'companies', id: 41, by: 'edrpou' },
+            note_id: 90,
+          },
+        ],
+        failed: [],
+        missing: [],
       });
       expect(bodyOf(COMMENTS)).toMatchObject({
         entityType: 'company',
         entityId: 41,
         message: 'Розмова',
       });
-      // the phone is not looked up when the code decided
       expect(uspacy.to(SEARCH)).toHaveLength(0);
     });
 
-    it('takes the first company when several have the same code', async () => {
+    it('takes the first company when several have the same code and reports them', async () => {
       uspacy.replies[COMPANIES] = withCode([41, '12345678'], [42, '12345678']);
 
       const response = await send({ edrpou: '12345678', message: 'x' });
 
-      expect(response.body).toEqual({
+      expect(response.body).toMatchObject({
         result: 'written',
-        target: { entity: 'companies', id: 41 },
-        note_id: 90,
+        notes: [{ target: { entity: 'companies', id: 41 } }],
+        duplicates: {
+          edrpou: '12345678',
+          companies: [
+            { id: 41, title: 'x' },
+            { id: 42, title: 'x' },
+          ],
+        },
       });
+      expect(written()).toHaveLength(1);
       expect(bodyOf(COMMENTS)).toMatchObject({ entityId: 41 });
     });
 
-    it('does not fall back to the phone when the code matches no company', async () => {
+    it('has no duplicates field for one company', async () => {
+      uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+
+      const response = await send({ edrpou: '12345678', message: 'x' });
+
+      expect(response.body).not.toHaveProperty('duplicates');
+    });
+
+    it('writes into the first contact of the phone, not asking for companies', async () => {
+      uspacy.replies[SEARCH] = found({
+        contacts: [5, 6],
+        companies: [41],
+        leads: [8],
+      });
+
+      const response = await send({ phone: PHONE, message: 'x' });
+
+      expect(response.body).toEqual({
+        result: 'written',
+        notes: [
+          { target: { entity: 'contacts', id: 5, by: 'phone' }, note_id: 90 },
+        ],
+        failed: [],
+        missing: [],
+      });
+      expect(bodyOf(COMMENTS)).toMatchObject({
+        entityType: 'contact',
+        entityId: 5,
+      });
+      expect(written()).toHaveLength(1);
+    });
+
+    it('takes the first contact however many the phone has', async () => {
+      uspacy.replies[SEARCH] = found({ contacts: [5, 6, 7, 8, 9] });
+
+      const response = await send({ phone: PHONE, message: 'x' });
+
+      expect(response.body).toMatchObject({
+        result: 'written',
+        notes: [{ target: { entity: 'contacts', id: 5 } }],
+      });
+    });
+
+    it('writes into the first company when the phone has no contact', async () => {
+      uspacy.replies[SEARCH] = found({ companies: [41, 43], leads: [8] });
+
+      const response = await send({ phone: PHONE, message: 'x' });
+
+      expect(response.body).toMatchObject({
+        notes: [{ target: { entity: 'companies', id: 41 } }],
+      });
+      expect(bodyOf(COMMENTS)).toMatchObject({ entityType: 'company' });
+    });
+
+    it('writes into the lead when the phone belongs only to a lead', async () => {
+      uspacy.replies[SEARCH] = found({ leads: [8, 9] });
+
+      const response = await send({ phone: PHONE, message: 'x' });
+
+      expect(response.body).toMatchObject({
+        notes: [{ target: { entity: 'leads', id: 8 } }],
+      });
+    });
+
+    it('writes into both cards when the phone and the code find different ones', async () => {
+      uspacy.replies[SEARCH] = found({ contacts: [5] });
+      uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+
+      const response = await send({
+        edrpou: '12345678',
+        phone: PHONE,
+        message: 'x',
+      });
+
+      expect(response.body).toEqual({
+        result: 'written',
+        notes: [
+          { target: { entity: 'contacts', id: 5, by: 'phone' }, note_id: 90 },
+          {
+            target: { entity: 'companies', id: 41, by: 'edrpou' },
+            note_id: 90,
+          },
+        ],
+        failed: [],
+        missing: [],
+      });
+      expect(written()).toHaveLength(2);
+    });
+
+    it('keeps the first note and lists the card that failed, instead of an error a retry would repeat', async () => {
+      uspacy.replies[SEARCH] = found({ contacts: [5] });
+      uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+      uspacy.replies['/crm/v1/entities/companies/41'] = {
+        status: 500,
+        body: '{}',
+      };
+
+      const response = await send({
+        edrpou: '12345678',
+        phone: PHONE,
+        message: 'x',
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        result: 'written',
+        notes: [{ target: { entity: 'contacts', id: 5 }, note_id: 90 }],
+        failed: [{ entity: 'companies', id: 41, by: 'edrpou' }],
+      });
+    });
+
+    it('answers the error of Uspacy when no card got its note', async () => {
+      uspacy.replies[SEARCH] = found({ contacts: [5] });
+      uspacy.replies['/crm/v1/entities/contacts/5'] = {
+        status: 500,
+        body: '{}',
+      };
+
+      const response = await send({ phone: PHONE, message: 'x' });
+
+      expect(response.status).toBe(503);
+      expect(response.body).toEqual({ error: 'uspacy_unavailable' });
+    });
+
+    it('writes once when the phone and the code find the same company', async () => {
+      uspacy.replies[SEARCH] = found({ companies: [41] });
+      uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+
+      const response = await send({
+        edrpou: '12345678',
+        phone: PHONE,
+        message: 'x',
+      });
+
+      expect(response.body).toMatchObject({
+        notes: [{ target: { entity: 'companies', id: 41, by: 'phone' } }],
+      });
+      expect(written()).toHaveLength(1);
+    });
+
+    it('still writes by the phone when no company has the code, and says so', async () => {
+      uspacy.replies[SEARCH] = found({ contacts: [5] });
       uspacy.replies[COMPANIES] = withCode([42, '1234567890']);
 
       const response = await send({
@@ -497,80 +648,72 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
         message: 'x',
       });
 
-      expect(response.body).toEqual({ result: 'not_found' });
-      expect(uspacy.to(SEARCH)).toHaveLength(0);
-      expect(written()).toHaveLength(0);
+      expect(response.body).toMatchObject({
+        result: 'written',
+        notes: [{ target: { entity: 'contacts', id: 5 } }],
+        missing: ['edrpou'],
+      });
     });
 
-    it('does not pick a company when the phone has more contacts than are read', async () => {
-      uspacy.replies[SEARCH] = found({ contacts: [5, 6, 7, 8] });
+    it('still writes into the company when the phone has no card yet, and says so', async () => {
+      uspacy.replies[SEARCH] = found({});
+      uspacy.replies[COMPANIES] = withCode([41, '12345678']);
 
-      const response = await send({ phone: PHONE, message: 'x' });
-
-      expect(response.body).toMatchObject({ result: 'ambiguous' });
-      expect(written()).toHaveLength(0);
-    });
-
-    it('writes into the contact when the phone has no company', async () => {
-      uspacy.replies[SEARCH] = found({ contacts: [5] });
-      uspacy.replies[companiesOf(5)] = reply({ data: [] });
-
-      const response = await send({ phone: PHONE, message: 'x' });
+      const response = await send({
+        edrpou: '12345678',
+        phone: PHONE,
+        message: 'x',
+      });
 
       expect(response.body).toMatchObject({
         result: 'written',
-        target: { entity: 'contacts', id: 5 },
+        notes: [{ target: { entity: 'companies', id: 41 } }],
+        missing: ['phone'],
       });
-      expect(bodyOf(COMMENTS)).toMatchObject({ entityType: 'contact' });
-    });
-
-    it('writes into the lead when the phone belongs only to a lead', async () => {
-      uspacy.replies[SEARCH] = found({ leads: [8] });
-
-      const response = await send({ phone: PHONE, message: 'x' });
-
-      expect(response.body).toMatchObject({
-        result: 'written',
-        target: { entity: 'leads', id: 8 },
-      });
-    });
-
-    it('does not write when the contacts of the phone have two companies', async () => {
-      uspacy.replies[SEARCH] = found({ contacts: [5] });
-      uspacy.replies[companiesOf(5)] = reply({
-        data: [
-          { id: 41, title: 'a' },
-          { id: 43, title: 'b' },
-        ],
-      });
-
-      const response = await send({ phone: PHONE, message: 'x' });
-
-      expect(response.body).toMatchObject({ result: 'ambiguous' });
-      expect(written()).toHaveLength(0);
     });
 
     it('answers not_found and writes nothing when nothing matches', async () => {
       uspacy.replies[SEARCH] = found({});
+      uspacy.replies[COMPANIES] = withCode();
 
-      const response = await send({ phone: PHONE, message: 'x' });
+      const response = await send({
+        edrpou: '12345678',
+        phone: PHONE,
+        message: 'x',
+      });
 
-      expect(response.body).toEqual({ result: 'not_found' });
+      expect(response.body).toEqual({
+        result: 'not_found',
+        notes: [],
+        failed: [],
+        missing: ['phone', 'edrpou'],
+      });
       expect(written()).toHaveLength(0);
     });
 
-    it('resolve names the card without writing', async () => {
+    it('resolve names the cards without writing', async () => {
       uspacy.replies[SEARCH] = found({ contacts: [5] });
-      uspacy.replies[companiesOf(5)] = reply({
-        data: [{ id: 41, title: 'x' }],
-      });
+      uspacy.replies[COMPANIES] = withCode([41, '12345678'], [42, '12345678']);
 
-      const response = await send({ phone: PHONE }, 'resolve');
+      const response = await send(
+        { phone: PHONE, edrpou: '12345678' },
+        'resolve',
+      );
 
       expect(response.body).toEqual({
         result: 'found',
-        target: { entity: 'companies', id: 41 },
-        by: 'phone',
+        targets: [
+          { entity: 'contacts', id: 5, by: 'phone' },
+          { entity: 'companies', id: 41, by: 'edrpou' },
+        ],
+        missing: [],
+        duplicates: {
+          edrpou: '12345678',
+          companies: [
+            { id: 41, title: 'x' },
+            { id: 42, title: 'x' },
+          ],
+        },
       });
       expect(written()).toHaveLength(0);
     });
