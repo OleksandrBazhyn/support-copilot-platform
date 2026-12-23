@@ -65,6 +65,19 @@ describe('prompts', () => {
     );
   });
 
+  // D-79: a call only to find out whether we called has no matter in it
+  it('treats a call only to find out whether we called as without content', () => {
+    for (const prompt of [ANALYSIS_INSTRUCTIONS, NOTE_INSTRUCTIONS]) {
+      expect(prompt).toContain(
+        'дзвінок лише щоб з’ясувати, чи ми телефонували',
+      );
+      // the list of D-60 stays as it was
+      expect(prompt).toContain(
+        'пропозиція нам товарів чи послуг, спам, обзвін',
+      );
+    }
+  });
+
   it('matches a call to a candidate by the same matter, a closed one too (D-60)', () => {
     expect(ANALYSIS_INSTRUCTIONS).toContain(
       'Кандидати можуть бути закриті (статус DONE)',
