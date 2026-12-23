@@ -69,17 +69,22 @@ export class NotesService {
     return { id: note.id };
   }
 
-  async list(ref: NoteRef): Promise<{
-    notes: { id: number; message: string | null }[];
+  /** The newest notes of a card, with the stored `date` an edit needs. */
+  async list(
+    ref: NoteRef,
+    size?: number,
+  ): Promise<{
+    notes: { id: number; message: string | null; date: number | null }[];
   }> {
     const { data } = await this.uspacy.call(
-      listNotesEndpoint(ref.kind, ref.id),
+      listNotesEndpoint(ref.kind, ref.id, size),
       undefined,
     );
     return {
       notes: data.map((note) => ({
         id: note.id,
         message: note.message ?? null,
+        date: note.date ?? null,
       })),
     };
   }

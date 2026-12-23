@@ -76,6 +76,7 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
     ['GET', '/notes?entity=deals&entity_id=1'],
     ['POST', '/notes/by-requisites'],
     ['POST', '/notes/resolve'],
+    ['POST', '/notes/sync'],
     ['PATCH', '/notes/1'],
     ['DELETE', '/notes/1'],
     ['GET', '/products'],
@@ -378,7 +379,9 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
       uspacy.replies['/comments/v1/comments/1'] = reply('', 204);
       const gone = await withKey(http().delete('/notes/1'));
 
-      expect(list.body).toEqual({ notes: [{ id: 1, message: 'Перша' }] });
+      expect(list.body).toEqual({
+        notes: [{ id: 1, message: 'Перша', date: null }],
+      });
       const q = new URL(uspacy.to('/comments/v1/comments')[0]!.url!, 'http://x')
         .searchParams;
       expect(q.get('entityType')).toBe('company');
@@ -716,6 +719,187 @@ describe('CRM routes (e2e, fake Uspacy)', () => {
         },
       });
       expect(written()).toHaveLength(0);
+    });
+
+    describe('sync: create or edit the note of each card (D-80)', () => {
+      const LIST = '/comments/v1/comments';
+      const sync = (body: object) => send({ message: 'Нове', ...body }, 'sync');
+      const contactNote = {
+        entity: 'contacts',
+        entity_id: 5,
+        note_id: 90,
+      };
+
+      it('creates a note in each card when there are none yet', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+
+        const response = await sync({ edrpou: '12345678', phone: PHONE });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({
+          result: 'written',
+          notes: [
+            {
+              target: { entity: 'contacts', id: 5, by: 'phone' },
+              note_id: 90,
+              action: 'created',
+            },
+            {
+              target: { entity: 'companies', id: 41, by: 'edrpou' },
+              note_id: 90,
+              action: 'created',
+            },
+          ],
+          failed: [],
+          missing: [],
+        });
+        expect(written()).toHaveLength(2);
+      });
+
+      it('edits a note it wrote before, with its stored date, and writes no new one', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[LIST] = reply({
+          data: [{ id: 90, message: 'Старе', date: 1_700_000_000 }],
+        });
+        uspacy.replies[`${COMMENTS}90`] = reply({ id: 90 });
+
+        const response = await sync({ phone: PHONE, existing: [contactNote] });
+
+        expect(response.body).toMatchObject({
+          result: 'written',
+          notes: [
+            {
+              target: { entity: 'contacts', id: 5 },
+              note_id: 90,
+              action: 'updated',
+            },
+          ],
+          failed: [],
+        });
+        expect(bodyOf(`${COMMENTS}90`)).toMatchObject({
+          id: 90,
+          date: 1_700_000_000,
+          message: 'Нове',
+          entityType: 'contact',
+        });
+        expect(written()).toHaveLength(0);
+      });
+
+      it('creates a new note when the old one is no longer in the card', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[LIST] = reply({ data: [] });
+
+        const response = await sync({
+          phone: PHONE,
+          existing: [{ ...contactNote, note_id: 55 }],
+        });
+
+        expect(response.body).toMatchObject({
+          notes: [{ note_id: 90, action: 'created' }],
+        });
+        expect(written()).toHaveLength(1);
+      });
+
+      it('does not create a second note when the stored one has no date', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+        uspacy.replies[LIST] = reply({ data: [{ id: 90, message: 'Старе' }] });
+
+        const response = await sync({
+          edrpou: '12345678',
+          phone: PHONE,
+          existing: [contactNote],
+        });
+
+        expect(response.body).toMatchObject({
+          notes: [
+            { target: { entity: 'companies', id: 41 }, action: 'created' },
+          ],
+          failed: [{ entity: 'contacts', id: 5 }],
+        });
+        expect(written()).toHaveLength(1);
+      });
+
+      it('edits one card and creates in the other', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+        uspacy.replies[LIST] = reply({
+          data: [{ id: 90, message: 'Старе', date: 1_700_000_000 }],
+        });
+        uspacy.replies[`${COMMENTS}90`] = reply({ id: 90 });
+        uspacy.replies[COMMENTS] = reply({ id: 91 });
+
+        const response = await sync({
+          edrpou: '12345678',
+          phone: PHONE,
+          existing: [contactNote],
+        });
+
+        expect(response.body.notes).toMatchObject([
+          { target: { id: 5 }, note_id: 90, action: 'updated' },
+          { target: { id: 41 }, note_id: 91, action: 'created' },
+        ]);
+      });
+
+      it('keeps what was written and lists the card that failed', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies[COMPANIES] = withCode([41, '12345678']);
+        uspacy.replies['/crm/v1/entities/companies/41'] = {
+          status: 500,
+          body: '{}',
+        };
+
+        const response = await sync({ edrpou: '12345678', phone: PHONE });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject({
+          result: 'written',
+          notes: [{ target: { id: 5 } }],
+          failed: [{ entity: 'companies', id: 41, by: 'edrpou' }],
+        });
+      });
+
+      it('answers the error of Uspacy when no card got its note', async () => {
+        uspacy.replies[SEARCH] = found({ contacts: [5] });
+        uspacy.replies['/crm/v1/entities/contacts/5'] = {
+          status: 500,
+          body: '{}',
+        };
+
+        const response = await sync({ phone: PHONE });
+
+        expect(response.status).toBe(503);
+      });
+
+      it('answers not_found and writes nothing when no card is found', async () => {
+        uspacy.replies[SEARCH] = found({});
+
+        const response = await sync({ phone: PHONE });
+
+        expect(response.body).toEqual({
+          result: 'not_found',
+          notes: [],
+          failed: [],
+          missing: ['phone'],
+        });
+        expect(written()).toHaveLength(0);
+      });
+
+      it.each([
+        [
+          'an unknown card type',
+          { existing: [{ ...contactNote, entity: 'x' }] },
+        ],
+        ['a zero note id', { existing: [{ ...contactNote, note_id: 0 }] }],
+        ['an unknown field', { existing: [{ ...contactNote, date: 1 }] }],
+        ['no requisite', { phone: undefined }],
+      ])('answers 400 for %s', async (_name, extra) => {
+        const response = await sync({ phone: PHONE, ...extra });
+
+        expect(response.status).toBe(400);
+        expect(uspacy.requests).toHaveLength(0);
+      });
     });
 
     it.each([

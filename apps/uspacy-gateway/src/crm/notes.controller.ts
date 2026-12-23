@@ -50,6 +50,23 @@ const resolveBody = z.strictObject(requisites).refine(hasRequisite);
 const byRequisitesBody = z
   .strictObject({ ...requisites, message })
   .refine(hasRequisite);
+// D-80: the notes the ticket already has, so a re-closed ticket edits them
+const syncBody = z
+  .strictObject({
+    ...requisites,
+    message,
+    existing: z
+      .array(
+        z.strictObject({
+          entity: z.enum(ENTITY_KINDS),
+          entity_id: z.number().int().positive(),
+          note_id: z.number().int().positive(),
+        }),
+      )
+      .max(10)
+      .default([]),
+  })
+  .refine(hasRequisite);
 const listQuery = z.strictObject({
   entity: z.enum(ENTITY_KINDS),
   entity_id: z.coerce.number().int().positive(),
@@ -85,6 +102,14 @@ export class NotesController {
   byRequisites(@Body() body: unknown) {
     const { message: text, ...by } = parse(byRequisitesBody, body);
     return this.targets.write(by, text);
+  }
+
+  /** Writes into each found card: edits the note it has there, else creates. */
+  @Post('sync')
+  @HttpCode(200)
+  sync(@Body() body: unknown) {
+    const { message: text, existing, ...by } = parse(syncBody, body);
+    return this.targets.sync(by, text, existing);
   }
 
   @Get()

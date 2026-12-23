@@ -45,6 +45,8 @@ const note = z.looseObject({
   id: z.number().int(),
   entityId: z.number().int().optional(),
   message: z.string().optional(),
+  // Unix seconds; an edit sends it back (see `noteBodyFor`)
+  date: z.number().int().optional(),
 });
 
 export interface NoteTarget {
