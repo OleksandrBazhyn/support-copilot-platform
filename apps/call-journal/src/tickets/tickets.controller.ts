@@ -1,11 +1,13 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
   NotFoundException,
   Param,
   Patch,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -13,6 +15,7 @@ import { ApiKeyGuard } from '../auth/api-key.guard.js';
 import { type Prisma, TicketStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
+  crmNotePutSchema,
   type TicketResponse,
   ticketIdSchema,
   ticketPatchSchema,
@@ -50,6 +53,8 @@ const toResponse = (ticket: TicketRow): TicketResponse =>
     requestType: ticket.requestType?.name ?? null,
     edrpou: ticket.edrpou,
     companyTitle: ticket.companyTitle,
+    crmNoteId: ticket.crmNoteId,
+    crmSyncedAt: ticket.crmSyncedAt?.toISOString() ?? null,
   });
 
 // the paths only: the message of zod quotes the value it got
@@ -76,18 +81,98 @@ export class TicketsController {
         error: `invalid query: ${fields.join(', ')}`,
       });
     }
-    const { status, updatedSince } = parsed.data;
+    const { status, updatedSince, crmPending } = parsed.data;
+    // a cursor would hide a ticket whose write failed once: its `updatedAt`
+    // stays before the cursor and nobody asks for it again
+    if (crmPending && updatedSince) {
+      throw new BadRequestException({
+        error: 'invalid query: crmPending, updatedSince',
+      });
+    }
+
+    const where: Prisma.TicketWhereInput = {
+      ...(status && { status }),
+      ...(updatedSince && { updatedAt: { gte: updatedSince } }),
+    };
+    let ids: number[] | undefined;
+    if (crmPending) {
+      // only closed tickets are pending: another status gives no rows
+      if (status && status !== TicketStatus.DONE) return [];
+      // two columns of one row cannot be compared in `where`: a light read
+      // of the closed tickets decides, the full rows are read for the rest
+      const closed = await this.prisma.ticket.findMany({
+        where: { ...where, status: TicketStatus.DONE },
+        select: {
+          id: true,
+          updatedAt: true,
+          crmNoteId: true,
+          crmSyncedAt: true,
+        },
+      });
+      ids = closed
+        .filter(
+          (ticket) =>
+            ticket.crmNoteId === null ||
+            ticket.crmSyncedAt === null ||
+            ticket.updatedAt > ticket.crmSyncedAt,
+        )
+        .map((ticket) => ticket.id);
+    }
 
     const tickets = await this.prisma.ticket.findMany({
-      where: {
-        ...(status && { status }),
-        ...(updatedSince && { updatedAt: { gte: updatedSince } }),
-      },
+      where: ids
+        ? { ...where, status: TicketStatus.DONE, id: { in: ids } }
+        : where,
       orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
       include: ticketInclude,
     });
-
     return tickets.map(toResponse);
+  }
+
+  // CRM-2: n8n stores the result of a note write. `updatedAt` stays as it is:
+  // moving it would make the ticket pending again at once
+  @Put(':id/crm-note')
+  async putCrmNote(
+    @Param('id') rawId: string,
+    @Body() rawBody: unknown,
+  ): Promise<TicketResponse> {
+    const id = ticketIdSchema.safeParse(rawId);
+    if (!id.success) throw new BadRequestException({ error: 'invalid id' });
+    const body = crmNotePutSchema.safeParse(rawBody ?? {});
+    if (!body.success) {
+      throw new BadRequestException({
+        error: `invalid body: ${fieldsOf(body.error.issues).join(', ')}`,
+      });
+    }
+    const { noteId, syncedAt } = body.data;
+    // one conditional write: an older or repeated call must not replace a
+    // newer one, and `syncedAt` cannot be later than the ticket's `updatedAt`
+    // (the ticket would never come back as pending)
+    const { count } = await this.prisma.ticket.updateMany({
+      where: {
+        id: id.data,
+        updatedAt: { gte: syncedAt },
+        OR: [{ crmSyncedAt: null }, { crmSyncedAt: { lte: syncedAt } }],
+      },
+      data: { crmNoteId: noteId, crmSyncedAt: syncedAt },
+    });
+    if (count === 0) {
+      const current = await this.prisma.ticket.findUnique({
+        where: { id: id.data },
+        select: { updatedAt: true },
+      });
+      if (!current) throw new NotFoundException({ error: 'ticket not found' });
+      if (syncedAt > current.updatedAt) {
+        throw new BadRequestException({ error: 'invalid body: syncedAt' });
+      }
+      throw new ConflictException({ error: 'stale syncedAt' });
+    }
+    const updated = await this.prisma.ticket.findUnique({
+      where: { id: id.data },
+      include: ticketInclude,
+    });
+    if (!updated) throw new NotFoundException({ error: 'ticket not found' });
+    return toResponse(updated);
   }
 
   // D-69: a hand fix of the fields the model fills. `updatedAt` moves so the
