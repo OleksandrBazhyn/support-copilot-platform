@@ -1,14 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import {
   companiesByEdrpouEndpoint,
-  contactCompaniesEndpoint,
   EDRPOU_FIELD,
   searchByPhoneEndpoint,
   UspacyClient,
   type EntityKind,
 } from '@support-copilot/uspacy-client';
 import { edrpouOf } from '../companies/edrpou.js';
-import { MAX_CONTACTS } from '../companies/companies.service.js';
 import { NotesService } from './notes.service.js';
 
 export interface Target {
@@ -16,31 +14,47 @@ export interface Target {
   id: number;
 }
 
-export type Resolution =
-  | { result: 'found'; target: Target; by: 'edrpou' | 'phone' }
-  | { result: 'ambiguous'; candidates: Target[] }
-  | { result: 'not_found' };
+export type Requisite = 'edrpou' | 'phone';
 
-export type WrittenNote =
-  | { result: 'written'; target: Target; note_id: number }
-  | Exclude<Resolution, { result: 'found' }>;
+export interface FoundTarget extends Target {
+  by: Requisite;
+}
 
-const unique = (targets: Target[]): Target[] => {
-  const seen = new Set<string>();
-  return targets.filter((target) => {
-    const key = `${target.entity}:${target.id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
+/** Companies that share one EDRPOU: the owner merges them in the CRM. */
+export interface Duplicates {
+  edrpou: string;
+  companies: { id: number; title: string }[];
+}
+
+export interface Resolution {
+  /** `found`: at least one card; the note goes to every one of `targets`. */
+  result: 'found' | 'not_found';
+  targets: FoundTarget[];
+  /** Requisites that were given and found no card. */
+  missing: Requisite[];
+  /** Set only when more than one company has the EDRPOU. */
+  duplicates?: Duplicates;
+}
+
+export interface WrittenNote {
+  result: 'written' | 'not_found';
+  notes: { target: FoundTarget; note_id: number }[];
+  /** Cards whose write failed while another card's succeeded. */
+  failed: FoundTarget[];
+  missing: Requisite[];
+  duplicates?: Duplicates;
+}
 
 /**
- * Which card a call's note goes to. The company comes first: by EDRPOU (when
- * a code is given and no company has it, that is `not_found`), else by the companies of the contacts the phone belongs to, then the contact
- * itself, then a lead. Two cards at the same step are not guessed between:
- * the answer is `ambiguous` with the candidates and nothing is written, since
- * a note in the wrong company's card is worse than a missing one (D-62).
+ * Which cards a call's note goes to (D-76). Two lookups, each gives at most
+ * one card, and the note goes to both when they differ:
+ * - by the phone: the first contact, else the first company, else the first
+ *   lead (the order of the CRM search; the owner does not mind which of
+ *   several is taken);
+ * - by the EDRPOU: the first company with exactly this code, the most
+ *   recently updated. More than one is reported in `duplicates`.
+ * A requisite that finds nothing is listed in `missing`; the other one still
+ * decides, so a lead without a card yet does not stop the company's note.
  */
 @Injectable()
 export class NoteTargetService {
@@ -50,85 +64,112 @@ export class NoteTargetService {
   ) {}
 
   async resolve(by: { edrpou?: string; phone?: string }): Promise<Resolution> {
-    if (by.edrpou !== undefined) {
-      const { data } = await this.uspacy.call(
-        companiesByEdrpouEndpoint(by.edrpou),
-        undefined,
-      );
-      const exact = data
-        .filter((company) => edrpouOf(company[EDRPOU_FIELD]) === by.edrpou)
-        .map((company): Target => ({ entity: 'companies', id: company.id }));
-      // a code that no company has is not replaced by the phone's card: the
-      // two would disagree and the note could land in a stranger's company
-      // several companies with one code: the first, the most recently updated
-      // (owner's rule); the phone path below still refuses to choose
-      return exact.length > 0
-        ? { result: 'found', target: exact[0]!, by: 'edrpou' }
-        : { result: 'not_found' };
+    const targets: FoundTarget[] = [];
+    const missing: Requisite[] = [];
+    let duplicates: Duplicates | undefined;
+
+    if (by.phone !== undefined) {
+      const target = await this.byPhone(by.phone);
+      if (target) targets.push(target);
+      else missing.push('phone');
     }
-    if (by.phone !== undefined) return this.byPhone(by.phone);
-    return { result: 'not_found' };
+    if (by.edrpou !== undefined) {
+      const { companies } = await this.byEdrpou(by.edrpou);
+      if (companies.length === 0) missing.push('edrpou');
+      else {
+        targets.push({
+          entity: 'companies',
+          id: companies[0]!.id,
+          by: 'edrpou',
+        });
+        if (companies.length > 1) {
+          duplicates = { edrpou: by.edrpou, companies };
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const unique = targets.filter((target) => {
+      const key = `${target.entity}:${target.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return {
+      result: unique.length > 0 ? 'found' : 'not_found',
+      targets: unique,
+      missing,
+      ...(duplicates && { duplicates }),
+    };
   }
 
+  /**
+   * Writes the note into every card `resolve` named. A card whose write fails
+   * is listed in `failed` when another card got its note: the answer must not
+   * be an error then, or a retry would write the first note again. When no
+   * card got a note, the first error is thrown as it is.
+   */
   async write(
     by: { edrpou?: string; phone?: string },
     message: string,
   ): Promise<WrittenNote> {
-    const resolution = await this.resolve(by);
-    if (resolution.result !== 'found') return resolution;
-    const note = await this.notes.create(
-      { kind: resolution.target.entity, id: resolution.target.id },
-      message,
-    );
-    return { result: 'written', target: resolution.target, note_id: note.id };
+    const { result, targets, missing, duplicates } = await this.resolve(by);
+    const rest = { missing, ...(duplicates && { duplicates }) };
+    if (result === 'not_found') {
+      return { result, notes: [], failed: [], ...rest };
+    }
+    const notes: WrittenNote['notes'] = [];
+    const failed: FoundTarget[] = [];
+    let firstError: unknown;
+    for (const target of targets) {
+      try {
+        const note = await this.notes.create(
+          { kind: target.entity, id: target.id },
+          message,
+        );
+        notes.push({ target, note_id: note.id });
+      } catch (error) {
+        firstError ??= error;
+        failed.push(target);
+      }
+    }
+    if (notes.length === 0) throw firstError;
+    return { result: 'written', notes, failed, ...rest };
   }
 
-  private async byPhone(phone: string): Promise<Resolution> {
+  private async byPhone(phone: string): Promise<FoundTarget | null> {
     const { data } = await this.uspacy.call(
       searchByPhoneEndpoint(phone),
       undefined,
     );
-    // more contacts than are looked at: their companies are unseen, so one
-    // company among the first few proves nothing
-    if (data.contacts.length > MAX_CONTACTS) {
-      return {
-        result: 'ambiguous',
-        candidates: data.contacts.map((c): Target => ({
-          entity: 'contacts',
-          id: c.id,
-        })),
-      };
-    }
-    const contacts = data.contacts;
-    const companies = unique([
-      ...data.companies.map((c): Target => ({ entity: 'companies', id: c.id })),
-      ...(
-        await Promise.all(
-          contacts.map((contact) =>
-            this.uspacy.call(contactCompaniesEndpoint(contact.id), undefined),
-          ),
-        )
-      ).flatMap((list) =>
-        list.data.map((c): Target => ({ entity: 'companies', id: c.id })),
-      ),
-    ]);
-    // the first step with any card decides; two cards in it are not picked from
-    for (const step of [
-      companies,
-      contacts.map((c): Target => ({ entity: 'contacts', id: c.id })),
-      data.leads.map((l): Target => ({ entity: 'leads', id: l.id })),
-    ]) {
-      const outcome = this.pick(unique(step), 'phone');
-      if (outcome.result !== 'not_found') return outcome;
-    }
-    return { result: 'not_found' };
+    const first =
+      (data.contacts[0] && {
+        entity: 'contacts' as const,
+        id: data.contacts[0].id,
+      }) ||
+      (data.companies[0] && {
+        entity: 'companies' as const,
+        id: data.companies[0].id,
+      }) ||
+      (data.leads[0] && { entity: 'leads' as const, id: data.leads[0].id });
+    return first ? { ...first, by: 'phone' } : null;
   }
 
-  private pick(targets: Target[], by: 'edrpou' | 'phone'): Resolution {
-    if (targets.length === 0) return { result: 'not_found' };
-    if (targets.length === 1) {
-      return { result: 'found', target: targets[0]!, by };
-    }
-    return { result: 'ambiguous', candidates: targets };
+  private async byEdrpou(
+    edrpou: string,
+  ): Promise<{ companies: { id: number; title: string }[] }> {
+    const { data } = await this.uspacy.call(
+      companiesByEdrpouEndpoint(edrpou),
+      undefined,
+    );
+    // the search finds a substring: only the exact code counts (D-64)
+    return {
+      companies: data
+        .filter((company) => edrpouOf(company[EDRPOU_FIELD]) === edrpou)
+        .map((company) => ({
+          id: company.id,
+          title: typeof company.title === 'string' ? company.title : '',
+        })),
+    };
   }
 }
