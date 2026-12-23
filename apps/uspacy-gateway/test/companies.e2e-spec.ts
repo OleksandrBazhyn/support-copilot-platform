@@ -82,6 +82,16 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
       body: JSON.stringify({ entity: { id, company_name: companyName } }),
     };
   };
+  // the card of a lead: the companies linked to it (what the owner does during the call)
+  // and company_name, which may be empty
+  const leadLinked = (id: number, linked: unknown, companyName = '') => {
+    uspacy.replies[leadPath(id)] = {
+      status: 200,
+      body: JSON.stringify({
+        entity: { id, company_name: companyName, companies: linked },
+      }),
+    };
+  };
   const ask = (body: unknown = { phone: PHONE }) =>
     request(app.getHttpServer())
       .post('/companies-by-phone')
@@ -416,6 +426,50 @@ describe('POST /companies-by-phone (e2e, fake Uspacy)', () => {
       source: 'lead',
     });
     expect(uspacy.to(leadPath(10))).toHaveLength(0);
+  });
+
+  it('takes the EDRPOU from the card of a company linked to the lead', async () => {
+    search([], [9]);
+    leadLinked(9, [{ id: 41, title: 'Пошук ТОВ' }]);
+    card(41, '12345678');
+
+    const response = await ask();
+
+    expect(response.body).toEqual({
+      companies: [{ title: 'Пошук ТОВ', edrpou: '12345678' }],
+      source: 'lead',
+    });
+  });
+
+  it('prefers the linked companies to company_name of the lead', async () => {
+    search([], [9]);
+    leadLinked(9, [{ id: 41, title: 'Пошук ТОВ' }], 'Лід ТОВ');
+    card(41, '12345678');
+
+    expect((await ask()).body).toEqual({
+      companies: [{ title: 'Пошук ТОВ', edrpou: '12345678' }],
+      source: 'lead',
+    });
+  });
+
+  it.each([[''], [[]], [null]])(
+    'falls back to company_name when the lead has no linked companies (%j)',
+    async (linked) => {
+      search([], [9]);
+      leadLinked(9, linked, 'Лід ТОВ');
+
+      expect((await ask()).body).toEqual({
+        companies: [{ title: 'Лід ТОВ', edrpou: null }],
+        source: 'lead',
+      });
+    },
+  );
+
+  it('answers none when the lead has neither linked companies nor a name', async () => {
+    search([], [9]);
+    leadLinked(9, '');
+
+    expect((await ask()).body).toEqual({ companies: [], source: 'none' });
   });
 
   it('answers none when the lead names no company', async () => {
