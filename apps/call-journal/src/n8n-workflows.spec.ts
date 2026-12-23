@@ -157,3 +157,184 @@ describe('bind-edrpou.json', () => {
     ).toHaveLength(300);
   });
 });
+
+// D-80: the notes of closed tickets go to the CRM through the gateway, two
+// hours after the ticket was closed (the owner has time to create the card of
+// a new lead), and the ticket is marked written only when no card failed
+describe('crm-notes.json', () => {
+  const HOUR = 3_600_000;
+  const NOW = Date.parse('2026-12-28T12:00:00Z');
+  const START = '2026-12-24T00:00:00.000Z';
+
+  const code = async (name: string): Promise<string> => {
+    const workflow = await load('crm-notes.json');
+    const node = workflow.nodes.find((n) => n.name === name);
+    return node?.parameters['jsCode'] as string;
+  };
+  const closedAgo = (hours: number) =>
+    new Date(NOW - hours * HOUR).toISOString();
+  const ticket = (extra: Record<string, unknown> = {}) => ({
+    id: 7,
+    contact: '380000000001',
+    summary: 'Суть звернення',
+    edrpou: '12345678',
+    closedAt: closedAgo(3),
+    updatedAt: '2026-12-28T08:30:00.000Z',
+    crmNotes: [],
+    ...extra,
+  });
+  const ready = async (tickets: unknown[], start = START) => {
+    const jsCode = (await code('Готові до запису')).replace(
+      'REPLACE_WITH_START_DATE',
+      start,
+    );
+    return runInNewContext(`(function () {\n${jsCode}\n})()`, {
+      $now: { toMillis: () => NOW },
+      $input: { all: () => tickets.map((json) => ({ json })) },
+    }) as { json: Record<string, unknown> }[];
+  };
+  const result = async (sync: unknown, closedHoursAgo = 3) => {
+    const jsCode = await code('Результат запису');
+    return runInNewContext(`(function () {\n${jsCode}\n})()`, {
+      $now: { toMillis: () => NOW },
+      $json: sync,
+      $: (name: string) => {
+        expect(name).toBe('Готові до запису');
+        return {
+          item: {
+            json: {
+              id: 7,
+              updatedAt: '2026-12-28T08:30:00.000Z',
+              closedAt: closedAgo(closedHoursAgo),
+            },
+          },
+        };
+      },
+    }) as { json: Record<string, unknown> };
+  };
+
+  it('takes a ticket with a code that was closed between two hours and seven days ago', async () => {
+    const [item] = await ready([
+      ticket({
+        crmNotes: [{ entity: 'contacts', entityId: 5, noteId: 90 }],
+      }),
+    ]);
+
+    expect(item?.json).toEqual({
+      id: 7,
+      updatedAt: '2026-12-28T08:30:00.000Z',
+      closedAt: closedAgo(3),
+      body: {
+        edrpou: '12345678',
+        phone: '380000000001',
+        message: 'Суть звернення',
+        existing: [{ entity: 'contacts', entity_id: 5, note_id: 90 }],
+      },
+    });
+  });
+
+  it.each([
+    ['closed less than two hours ago', { closedAt: closedAgo(1) }],
+    ['closed more than seven days ago', { closedAt: closedAgo(24 * 8) }],
+    ['closed before the start date', { closedAt: '2026-12-23T10:00:00.000Z' }],
+    ['without a code', { edrpou: null }],
+    ['without a close time', { closedAt: null }],
+  ])('leaves out a ticket %s', async (_case, extra) => {
+    expect(await ready([ticket(extra)])).toEqual([]);
+  });
+
+  it('sends the phone only when it is twelve digits, the code alone otherwise', async () => {
+    const items = await ready([
+      ticket({ contact: '0501234567' }),
+      ticket({ id: 8, contact: '' }),
+    ]);
+
+    expect(items.map((i) => i.json['body'])).toEqual([
+      expect.not.objectContaining({ phone: expect.anything() }),
+      expect.not.objectContaining({ phone: expect.anything() }),
+    ]);
+  });
+
+  it('takes at most twenty tickets a run, so a run ends before the next one starts', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ticket({ id: i + 1 }));
+
+    expect(await ready(many)).toHaveLength(20);
+  });
+
+  it('writes nothing until the start date is set', async () => {
+    expect(await ready([ticket()], 'REPLACE_WITH_START_DATE')).toEqual([]);
+  });
+
+  it('marks the ticket written, with the updatedAt it read, when every card got its note', async () => {
+    const out = await result({
+      result: 'written',
+      notes: [
+        { target: { entity: 'contacts', id: 5, by: 'phone' }, note_id: 90 },
+        { target: { entity: 'companies', id: 41, by: 'edrpou' }, note_id: 91 },
+      ],
+      failed: [],
+      missing: [],
+    });
+
+    expect(out.json).toEqual({
+      id: 7,
+      skip: false,
+      body: {
+        notes: [
+          { entity: 'contacts', entityId: 5, noteId: 90 },
+          { entity: 'companies', entityId: 41, noteId: 91 },
+        ],
+        syncedAt: '2026-12-28T08:30:00.000Z',
+      },
+    });
+  });
+
+  it('keeps the ticket pending for a day while a requisite found no card, then marks it', async () => {
+    const answer = {
+      result: 'written',
+      notes: [
+        { target: { entity: 'companies', id: 41, by: 'edrpou' }, note_id: 91 },
+      ],
+      failed: [],
+      missing: ['phone'],
+    };
+
+    expect((await result(answer, 3)).json['body']).not.toHaveProperty(
+      'syncedAt',
+    );
+    expect((await result(answer, 25)).json['body']).toHaveProperty('syncedAt');
+  });
+
+  it('stores the notes but keeps the ticket pending when a card failed', async () => {
+    const out = await result({
+      result: 'written',
+      notes: [
+        { target: { entity: 'contacts', id: 5, by: 'phone' }, note_id: 90 },
+      ],
+      failed: [{ entity: 'companies', id: 41, by: 'edrpou' }],
+      missing: [],
+    });
+
+    expect(out.json).toEqual({
+      id: 7,
+      skip: false,
+      body: { notes: [{ entity: 'contacts', entityId: 5, noteId: 90 }] },
+    });
+  });
+
+  it.each([
+    ['no card was found', { result: 'not_found', notes: [], failed: [] }],
+    ['the gateway failed', { error: 'x' }],
+    ['the answer is not a list of notes', {}],
+  ])('stores nothing when %s', async (_case, sync) => {
+    expect((await result(sync)).json).toEqual({ id: 7, skip: true });
+  });
+
+  it('writes one ticket a second', async () => {
+    const workflow = await load('crm-notes.json');
+    const node = workflow.nodes.find((n) => n.name === 'Записати нотатки');
+    expect(node?.parameters['options']).toEqual({
+      batching: { batch: { batchSize: 1, batchInterval: 1000 } },
+    });
+  });
+});
