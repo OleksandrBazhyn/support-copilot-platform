@@ -202,11 +202,14 @@ export class UspacyClient {
       throw errorForStatus(name, response.status);
     }
 
+    // a DELETE answers 204 with no body; that is `undefined`, not bad JSON
     let json: unknown;
-    try {
-      json = JSON.parse(response.body);
-    } catch {
-      throw new UspacyContractError(name, 'response is not JSON');
+    if (response.body.trim() !== '') {
+      try {
+        json = JSON.parse(response.body);
+      } catch {
+        throw new UspacyContractError(name, 'response is not JSON');
+      }
     }
 
     const result = endpoint.response.safeParse(json);

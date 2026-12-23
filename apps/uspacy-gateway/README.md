@@ -4,7 +4,7 @@
 споживачі (`call-journal`, n8n, скрипти). Токена Uspacy споживачі не бачать,
 кожен має власний ключ.
 
-- ухвалені рішення (в тому числі контракт відповідей): [D-47, D-48, D-49, D-61](../../docs/decisions.md)
+- ухвалені рішення (в тому числі контракт відповідей): [D-47, D-48, D-49, D-61, D-74](../../docs/decisions.md)
 - план: [CRM-1a у plan.md](../../docs/plan.md)
 - клієнт Uspacy: [packages/uspacy-client](../../packages/uspacy-client)
 
@@ -15,6 +15,12 @@
 - `POST /transcribe`: транскрипція за посиланням на запис (хост має бути в списку дозволених).
 - `POST /companies-by-phone`: компанії клієнта за телефоном (D-61). Тіло `{ "phone": "380000000001" }` (12 цифр; телефон лише в тілі, не в URL). Відповідь `{ "companies": [{ "title": "...", "edrpou": "12345678" | null }], "source": "contact" | "company" | "lead" | "none" }`: спершу компанії контактів (з ЄДРПОУ), інакше компанії з пошуку (`source: company`, до 5; ЄДРПОУ з картки компанії, D-65) чи компанія ліда (`edrpou: null`). `edrpou` — лише код з 8, 10 або 12 цифр: шлюз очищає текстове поле Uspacy, решту відкидає (D-64).
 - `GET /deals/created-count?date=YYYY-MM-DD`: скільки угод створено за київський день, у яких відповідальний — користувач `USPACY_OWNER_ID` (D-71). Відповідь `{ "date": "2026-12-22", "count": 3 }`; Uspacy питається лише про кількість (`meta.total`), угоди й клієнти шлюз не читає. Інша дата, час чи зайвий параметр дають `400 bad_request`.
+- Записи CRM (D-74): `POST /entities/:kind`, `GET|PATCH|DELETE /entities/:kind/:id` (`kind` — `companies`, `contacts`, `leads`, `deals`); `GET /entities/companies/:id/deals`, `GET /entities/contacts/:id/leads`. Телефони в тілі як `["380000000001"]`, ЄДРПОУ як `edrpou`; зайве поле — `400`.
+- Пошук (POST, дані лише в тілі): `POST /search/companies {"edrpou": "12345678"}`, `POST /search/contacts {"phone": "380000000001"}` або `{"email": "…"}`.
+- Нотатки в картці: `POST /notes {entity, entity_id, message}`, `GET /notes?entity=&entity_id=`, `PATCH /notes/:id`, `DELETE /notes/:id`.
+- Нотатка за реквізитами: `POST /notes/by-requisites {"edrpou"?, "phone"?, "message"}` сам обирає картку (компанія за ЄДРПОУ, інакше за телефоном: компанія, контакт, лід) і пише; `POST /notes/resolve` лише називає картку. Кілька компаній з одним ЄДРПОУ — береться перша (найсвіжіша). Якщо кандидатів кілька за телефоном, відповідь `{"result":"ambiguous","candidates":[…]}`, нічого не записано.
+- Товари й документи угоди: `GET /products`, `GET|POST /deals/:id/products` (ціна в копійках), `GET /documents/templates?funnel_id=`, `POST /documents {deal_id, template_id}`, `GET /documents/:id/files`, `DELETE /documents/:id`.
+- Довідники: `GET /funnels/deals|leads`, `GET /requisites`, `GET /users`.
 - `GET /health`: чи відповідає Uspacy шлюзу; без ключа.
 
 Усе інше закрите ключем споживача (заголовок `x-api-key`). Коди й форма
