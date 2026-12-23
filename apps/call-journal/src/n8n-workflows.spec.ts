@@ -183,6 +183,16 @@ describe('crm-notes.json', () => {
     crmNotes: [],
     ...extra,
   });
+  // the markup the editor of Uspacy gives a note: a tab is kept by pre-wrap
+  const span = (text: string) =>
+    `<span style="white-space: pre-wrap;">${text}</span>`;
+  const note = (phone: string | null, text: string) =>
+    `<p class="PlaygroundEditorTheme__paragraph" dir="ltr">${[
+      ...(phone ? [span(phone)] : []),
+      span(text),
+    ].join(span('\t'))}</p>`;
+  const messageOf = (items: { json: Record<string, unknown> }[]): string =>
+    (items[0]!.json['body'] as { message: string }).message;
   const ready = async (tickets: unknown[], start = START) => {
     const jsCode = (await code('Готові до запису')).replace(
       'REPLACE_WITH_START_DATE',
@@ -227,7 +237,7 @@ describe('crm-notes.json', () => {
       body: {
         edrpou: '12345678',
         phone: '380000000001',
-        message: 'Суть звернення',
+        message: note('380000000001', 'Суть звернення'),
         existing: [{ entity: 'contacts', entity_id: 5, note_id: 90 }],
       },
     });
@@ -241,6 +251,30 @@ describe('crm-notes.json', () => {
     ['without a close time', { closedAt: null }],
   ])('leaves out a ticket %s', async (_case, extra) => {
     expect(await ready([ticket(extra)])).toEqual([]);
+  });
+
+  it('writes the phone, a tab and the note in the markup of the editor of Uspacy', async () => {
+    const items = await ready([ticket()]);
+
+    expect(messageOf(items)).toBe(
+      '<p class="PlaygroundEditorTheme__paragraph" dir="ltr"><span style="white-space: pre-wrap;">380000000001</span><span style="white-space: pre-wrap;">\t</span><span style="white-space: pre-wrap;">Суть звернення</span></p>',
+    );
+  });
+
+  it('escapes the markup of the text of the note and keeps its line breaks', async () => {
+    const items = await ready([
+      ticket({ summary: 'a < b & c > d\nдругий рядок' }),
+    ]);
+
+    expect(messageOf(items)).toContain(
+      span('a &lt; b &amp; c &gt; d\nдругий рядок'),
+    );
+  });
+
+  it('leaves the phone out of the note when it is not twelve digits', async () => {
+    const items = await ready([ticket({ contact: '0501234567' })]);
+
+    expect(messageOf(items)).toBe(note(null, 'Суть звернення'));
   });
 
   it('sends the phone only when it is twelve digits, the code alone otherwise', async () => {
