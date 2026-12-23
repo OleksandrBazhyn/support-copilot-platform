@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { TicketStatus } from '../generated/prisma/client.js';
 
+// the cards a note can be written to (D-76)
+export const CRM_ENTITIES = ['companies', 'contacts', 'leads'] as const;
+
 // An empty value is a mistake, not "no filter": n8n would silently get every
 // ticket instead of the ones it asked for.
 export const ticketsQuerySchema = z.strictObject({
@@ -14,6 +17,11 @@ export const ticketsQuerySchema = z.strictObject({
   // CRM-2: closed tickets whose note is not in the CRM yet or is out of date.
   // Only `true`: `false` would be a second, unspecified meaning
   crmPending: z
+    .literal('true')
+    .transform(() => true)
+    .optional(),
+  // D-77: tickets that have no EDRPOU yet, for the handler that binds one
+  withoutEdrpou: z
     .literal('true')
     .transform(() => true)
     .optional(),
@@ -40,8 +48,14 @@ export const ticketResponseSchema = z.strictObject({
   requestType: z.string().nullable(),
   edrpou: z.string().nullable(),
   companyTitle: z.string().nullable(),
-  // D-60: note of the ticket in the CRM; null until the first write
-  crmNoteId: z.number().int().nullable(),
+  // D-60, D-77: the notes of the ticket in the CRM, one per card
+  crmNotes: z.array(
+    z.strictObject({
+      entity: z.enum(CRM_ENTITIES),
+      entityId: z.number().int(),
+      noteId: z.number().int(),
+    }),
+  ),
   crmSyncedAt: z.iso.datetime().nullable(),
 });
 
@@ -65,12 +79,32 @@ export const ticketPatchSchema = z.strictObject({
 
 export type TicketPatch = z.infer<typeof ticketPatchSchema>;
 
-// CRM-2: what n8n reports after it wrote the note. `syncedAt` is the
+// CRM-2, D-77: what n8n reports after it wrote the notes. `syncedAt` is the
 // `updatedAt` of the ticket that n8n read, not the time of the write: a change
-// made while n8n was writing stays newer and the ticket is pending again
-export const crmNotePutSchema = z.strictObject({
-  noteId: z.number().int().positive(),
-  syncedAt: z.iso.datetime({ offset: true }).transform((v) => new Date(v)),
+// made while n8n was writing stays newer and the ticket is pending again.
+// At least one note: a ticket is never marked written with nothing written.
+// Without `syncedAt` the notes are stored and the ticket stays pending (some
+// card has no note yet).
+export const crmNotesPutSchema = z.strictObject({
+  notes: z
+    .array(
+      z.strictObject({
+        entity: z.enum(CRM_ENTITIES),
+        entityId: z.number().int().positive(),
+        noteId: z.number().int().positive(),
+      }),
+    )
+    .min(1)
+    .max(10)
+    .refine(
+      (notes) =>
+        new Set(notes.map((n) => `${n.entity}:${n.entityId}`)).size ===
+        notes.length,
+    ),
+  syncedAt: z.iso
+    .datetime({ offset: true })
+    .transform((v) => new Date(v))
+    .optional(),
 });
 
 // digits only, so `1e3`, `1.5` and `-1` are not ids

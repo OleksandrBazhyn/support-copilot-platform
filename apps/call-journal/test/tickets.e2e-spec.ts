@@ -163,7 +163,7 @@ describe('/api/tickets (e2e)', () => {
           requestType: 'Type A',
           edrpou: '00000000',
           companyTitle: 'Fixture Co',
-          crmNoteId: null,
+          crmNotes: [],
           crmSyncedAt: null,
         },
       ]);
@@ -392,13 +392,10 @@ describe('/api/tickets (e2e)', () => {
     });
   });
 
-  // CRM-2, D-60: the note of a closed ticket goes to the CRM once and is
+  // CRM-2, D-60, D-77: the notes of a closed ticket go to the CRM and are
   // edited when the ticket changes after that
   describe('crmPending', () => {
-    const makeDone = (
-      updatedAt: Date,
-      crm: { crmNoteId?: number; crmSyncedAt?: Date } = {},
-    ) =>
+    const makeDone = (updatedAt: Date, crmSyncedAt?: Date) =>
       db.prisma.ticket.create({
         data: {
           contact: '380000000001',
@@ -409,38 +406,21 @@ describe('/api/tickets (e2e)', () => {
           lastCallAt: T0,
           isTechnical: true,
           updatedAt,
-          ...crm,
+          ...(crmSyncedAt && { crmSyncedAt }),
         },
       });
     const ids = (body: { id: number }[]) => body.map((t) => t.id);
 
-    it('gives closed tickets without a note and those changed after the last write', async () => {
+    it('gives closed tickets never written and those changed after the last write', async () => {
       const fresh = await makeDone(T1);
-      const changed = await makeDone(T2, {
-        crmNoteId: 7,
-        crmSyncedAt: T1,
-      });
-      await makeDone(T1, { crmNoteId: 8, crmSyncedAt: T1 });
-      await makeDone(T1, { crmNoteId: 9, crmSyncedAt: T2 });
+      const changed = await makeDone(T2, T1);
+      await makeDone(T1, T1);
+      await makeDone(T1, T2);
       await makeTicket(T2);
 
       const response = await get('?crmPending=true').expect(200);
 
       expect(ids(response.body)).toEqual([fresh.id, changed.id]);
-    });
-
-    it('answers with the note fields', async () => {
-      const ticket = await makeDone(T2, { crmNoteId: 7, crmSyncedAt: T1 });
-
-      const response = await get('?crmPending=true').expect(200);
-
-      expect(response.body).toMatchObject([
-        {
-          id: ticket.id,
-          crmNoteId: 7,
-          crmSyncedAt: T1.toISOString(),
-        },
-      ]);
     });
 
     it('does not combine with updatedSince: a cursor would hide a ticket that failed once', async () => {
@@ -455,28 +435,10 @@ describe('/api/tickets (e2e)', () => {
       await get('?crmPending=true&status=IN_PROGRESS').expect(200, []);
     });
 
-    it('does not return a ticket that is not closed, even with a note id and no time', async () => {
-      await db.prisma.ticket.create({
-        data: {
-          contact: '380000000001',
-          summary: 'Fixture summary',
-          openedAt: T0,
-          lastCallAt: T0,
-          isTechnical: true,
-          updatedAt: T1,
-          crmNoteId: 7,
-        },
-      });
+    it('does not return a ticket that is not closed', async () => {
+      await makeTicket(T1);
 
       await get('?crmPending=true').expect(200, []);
-    });
-
-    it('gives a closed ticket with a note id but no write time', async () => {
-      const ticket = await makeDone(T1, { crmNoteId: 7 });
-
-      const response = await get('?crmPending=true').expect(200);
-
-      expect(ids(response.body)).toEqual([ticket.id]);
     });
 
     it('rejects a value other than true', async () => {
@@ -485,31 +447,56 @@ describe('/api/tickets (e2e)', () => {
     });
   });
 
-  describe('PUT /api/tickets/:id/crm-note', () => {
+  describe('withoutEdrpou', () => {
+    it('gives only tickets without a code, with any status', async () => {
+      const open = await makeTicket(T1);
+      await db.prisma.ticket.create({
+        data: {
+          contact: '380000000001',
+          summary: 'Fixture summary',
+          openedAt: T0,
+          lastCallAt: T0,
+          isTechnical: true,
+          updatedAt: T2,
+          edrpou: '12345678',
+        },
+      });
+
+      const response = await get('?withoutEdrpou=true').expect(200);
+
+      expect(response.body.map((t: { id: number }) => t.id)).toEqual([open.id]);
+    });
+
+    it('combines with status and rejects a value other than true', async () => {
+      await makeTicket(T1);
+
+      await get('?withoutEdrpou=true&status=DONE').expect(200, []);
+      await get('?withoutEdrpou=false').expect(400);
+    });
+  });
+
+  describe('PUT /api/tickets/:id/crm-notes', () => {
     const put = (id: number | string, body: unknown, key: string = KEY) =>
       request(app.getHttpServer())
-        .put(`/api/tickets/${id}/crm-note`)
+        .put(`/api/tickets/${id}/crm-notes`)
         .set('X-API-Key', key)
         .send(body as object);
+    const contactNote = { entity: 'contacts', entityId: 5, noteId: 90 };
+    const companyNote = { entity: 'companies', entityId: 41, noteId: 91 };
 
     it('rejects a request without a key and a wrong key', async () => {
       const ticket = await makeTicket(T0);
       await request(app.getHttpServer())
-        .put(`/api/tickets/${ticket.id}/crm-note`)
-        .send({ noteId: 7, syncedAt: T1.toISOString() })
+        .put(`/api/tickets/${ticket.id}/crm-notes`)
+        .send({ notes: [contactNote] })
         .expect(401, { error: 'unauthorized' });
-      await put(
-        ticket.id,
-        { noteId: 7, syncedAt: T1.toISOString() },
-        `${KEY}x`,
-      ).expect(401, { error: 'unauthorized' });
-      const row = await db.prisma.ticket.findUnique({
-        where: { id: ticket.id },
+      await put(ticket.id, { notes: [contactNote] }, `${KEY}x`).expect(401, {
+        error: 'unauthorized',
       });
-      expect(row?.crmNoteId).toBeNull();
+      expect(await db.prisma.ticketCrmNote.count()).toBe(0);
     });
 
-    it('stores the note and keeps updatedAt, so the ticket does not come back as pending', async () => {
+    it('stores the notes and the time, keeps updatedAt, so the ticket is not pending again', async () => {
       const ticket = await db.prisma.ticket.create({
         data: {
           contact: '380000000001',
@@ -524,90 +511,121 @@ describe('/api/tickets (e2e)', () => {
       });
 
       const response = await put(ticket.id, {
-        noteId: 7,
+        notes: [contactNote, companyNote],
         syncedAt: T1.toISOString(),
       }).expect(200);
 
       expect(response.body).toMatchObject({
         id: ticket.id,
-        crmNoteId: 7,
+        crmNotes: [contactNote, companyNote],
         crmSyncedAt: T1.toISOString(),
         updatedAt: T1.toISOString(),
       });
       await get('?crmPending=true').expect(200, []);
     });
 
-    it('replaces an older note and time on a rewrite', async () => {
+    it('keeps the ticket pending when only some notes are stored', async () => {
+      const ticket = await makeTicket(T1);
+
+      const response = await put(ticket.id, { notes: [contactNote] }).expect(
+        200,
+      );
+
+      expect(response.body).toMatchObject({
+        crmNotes: [contactNote],
+        crmSyncedAt: null,
+      });
+    });
+
+    it('replaces the note id of a card on a rewrite and keeps the other cards', async () => {
       const ticket = await makeTicket(T2);
       await put(ticket.id, {
-        noteId: 7,
+        notes: [contactNote, companyNote],
         syncedAt: T0.toISOString(),
       }).expect(200);
 
       const response = await put(ticket.id, {
-        noteId: 8,
+        notes: [{ ...contactNote, noteId: 95 }],
         syncedAt: T2.toISOString(),
       }).expect(200);
 
-      expect(response.body).toMatchObject({
-        crmNoteId: 8,
-        crmSyncedAt: T2.toISOString(),
-      });
+      expect(response.body.crmNotes).toEqual([
+        { ...contactNote, noteId: 95 },
+        companyNote,
+      ]);
+      expect(await db.prisma.ticketCrmNote.count()).toBe(2);
     });
 
     it('does not let an older write replace a newer one, and a repeat is fine', async () => {
       const ticket = await makeTicket(T2);
-      await put(ticket.id, { noteId: 8, syncedAt: T2.toISOString() }).expect(
-        200,
-      );
+      await put(ticket.id, {
+        notes: [contactNote],
+        syncedAt: T2.toISOString(),
+      }).expect(200);
 
-      await put(ticket.id, { noteId: 7, syncedAt: T1.toISOString() }).expect(
-        409,
-        { error: 'stale syncedAt' },
-      );
-      await put(ticket.id, { noteId: 8, syncedAt: T2.toISOString() }).expect(
-        200,
-      );
+      await put(ticket.id, {
+        notes: [{ ...contactNote, noteId: 70 }],
+        syncedAt: T1.toISOString(),
+      }).expect(409, { error: 'stale syncedAt' });
+      await put(ticket.id, {
+        notes: [contactNote],
+        syncedAt: T2.toISOString(),
+      }).expect(200);
 
-      const row = await db.prisma.ticket.findUnique({
-        where: { id: ticket.id },
-      });
-      expect(row).toMatchObject({ crmNoteId: 8, crmSyncedAt: T2 });
+      const rows = await db.prisma.ticketCrmNote.findMany();
+      expect(rows).toMatchObject([{ noteId: 90 }]);
     });
 
-    it('rejects a syncedAt later than updatedAt of the ticket', async () => {
+    it('rejects a syncedAt later than updatedAt of the ticket and stores nothing', async () => {
       const ticket = await makeTicket(T1);
 
-      await put(ticket.id, { noteId: 7, syncedAt: T2.toISOString() }).expect(
-        400,
-        { error: 'invalid body: syncedAt' },
-      );
+      await put(ticket.id, {
+        notes: [contactNote],
+        syncedAt: T2.toISOString(),
+      }).expect(400, { error: 'invalid body: syncedAt' });
 
-      const row = await db.prisma.ticket.findUnique({
-        where: { id: ticket.id },
-      });
-      expect(row?.crmNoteId).toBeNull();
+      expect(await db.prisma.ticketCrmNote.count()).toBe(0);
     });
 
     it('answers 404 for a ticket that is not there', async () => {
-      await put(999, { noteId: 7, syncedAt: T1.toISOString() }).expect(404, {
+      await put(999, { notes: [contactNote] }).expect(404, {
         error: 'ticket not found',
       });
     });
 
+    it('removes the notes with the ticket', async () => {
+      const ticket = await makeTicket(T1);
+      await put(ticket.id, { notes: [contactNote] }).expect(200);
+
+      await db.prisma.ticket.delete({ where: { id: ticket.id } });
+
+      expect(await db.prisma.ticketCrmNote.count()).toBe(0);
+    });
+
     it.each([
-      ['an invalid id', 'abc', { noteId: 7, syncedAt: T1.toISOString() }],
-      ['a missing noteId', 1, { syncedAt: T1.toISOString() }],
-      ['a missing syncedAt', 1, { noteId: 7 }],
-      ['a zero noteId', 1, { noteId: 0, syncedAt: T1.toISOString() }],
-      ['a fractional noteId', 1, { noteId: 1.5, syncedAt: T1.toISOString() }],
-      ['a string noteId', 1, { noteId: '7', syncedAt: T1.toISOString() }],
-      ['a time without a zone', 1, { noteId: 7, syncedAt: '2026-01-15T10:00' }],
+      ['an invalid id', 'abc', { notes: [contactNote] }],
+      ['an empty body', 1, {}],
+      ['no notes', 1, { notes: [] }],
+      ['a time without notes', 1, { syncedAt: T1.toISOString() }],
       [
-        'an unknown field',
+        'an unknown entity',
         1,
-        { noteId: 7, syncedAt: T1.toISOString(), summary: 'x' },
+        { notes: [{ ...contactNote, entity: 'deals' }] },
       ],
+      ['a zero noteId', 1, { notes: [{ ...contactNote, noteId: 0 }] }],
+      ['a string noteId', 1, { notes: [{ ...contactNote, noteId: '7' }] }],
+      ['a missing entityId', 1, { notes: [{ entity: 'leads', noteId: 7 }] }],
+      [
+        'the same card twice',
+        1,
+        { notes: [contactNote, { ...contactNote, noteId: 91 }] },
+      ],
+      [
+        'a time without a zone',
+        1,
+        { notes: [contactNote], syncedAt: '2026-01-15T10:00' },
+      ],
+      ['an unknown field', 1, { notes: [contactNote], summary: 'x' }],
     ])('answers 400 { error } to %s', async (_case, id, body) => {
       await makeTicket(T0);
 

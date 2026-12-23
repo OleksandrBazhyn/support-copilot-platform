@@ -101,17 +101,35 @@ model Ticket {
   edrpou       String?
   companyTitle String? @map("company_title")
 
-  // note of the ticket in the CRM (D-60, Q-TEL-3): its Uspacy id and the
-  // `updatedAt` of the ticket that the note was written for. A closed ticket
-  // is pending while there is no note or `updatedAt` is later than this time
-  crmNoteId   Int?      @map("crm_note_id")
+  // CRM notes of the ticket (D-60, D-77): `crmSyncedAt` is the `updatedAt` of
+  // the ticket that the notes were written for. A closed ticket is pending
+  // while it is null or `updatedAt` is later. The notes are in `crmNotes`.
   crmSyncedAt DateTime? @map("crm_synced_at")
+  // not used since D-77 (one note is not enough: there can be two cards); the
+  // column stays so that no data is lost
+  crmNoteId Int? @map("crm_note_id")
 
   calls    Call[]
   products TicketProduct[]
+  crmNotes TicketCrmNote[]
 
   @@index([contact, lastCallAt])
   @@map("tickets")
+}
+
+// A note of a ticket in one CRM card (D-77). The card is `entity` (`companies`,
+// `contacts` or `leads`) and `entityId`; a ticket has at most one note per card.
+model TicketCrmNote {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int      @map("ticket_id")
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  entity    String
+  entityId  Int      @map("entity_id")
+  noteId    Int      @map("note_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([ticketId, entity, entityId])
+  @@map("ticket_crm_notes")
 }
 
 // довідник продуктів; description іде в промпт LLM (D-10, D-27)
