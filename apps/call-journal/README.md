@@ -247,7 +247,14 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
 
 - `status` — `IN_PROGRESS`, `TASK_ASSIGNED`, `DONE` або `UNPROCESSED`;
 - `updatedSince` — ISO 8601 **з часовим поясом** (`2026-01-15T10:00:00Z`);
-  повертає звернення з `updatedAt >= updatedSince`.
+  повертає звернення з `updatedAt >= updatedSince`;
+- `crmPending=true` (інше значення — 400) — закриті звернення (`DONE`), нотатки яких у CRM ще немає або вже застаріла: `crmNoteId` порожній, `crmSyncedAt` порожній або `updatedAt > crmSyncedAt` (CRM-2, D-60). Значення чутливе до регістру (`true`). З `updatedSince` не поєднується (400): курсор сховав би звернення, запис якого раз не вдався; опитуй без нього.
+
+У відповіді також `crmNoteId` (id нотатки в Uspacy) і `crmSyncedAt` (ISO 8601): обидва `null`, поки нотатку не записано.
+
+### PUT /api/tickets/:id/crm-note
+
+Для n8n після запису нотатки в CRM, з ключем `X-API-Key`. Тіло: `{ "noteId": 123, "syncedAt": "2026-01-15T10:00:00Z" }` — id нотатки (ціле додатне) і **`updatedAt` звернення, який n8n прочитав**, а не час запису: якщо звернення змінили, поки n8n писав, воно лишається новішим за `syncedAt` і знову потрапляє в `crmPending`. `updatedAt` маршрут не міняє. Відповідь — звернення, як у списку; невалідне тіло чи id — 400 (також коли `syncedAt` пізніший за `updatedAt` звернення), немає звернення — 404, `syncedAt` старіший за збережений — 409 `stale syncedAt` (такий самий повтор — 200).
 
 Невалідне значення — 400 `{ "error": "..." }`. Сортування: `updatedAt` за
 зростанням, потім `id`. Поле `lastCallAt` — час останнього дзвінка звернення

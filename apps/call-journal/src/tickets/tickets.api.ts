@@ -11,6 +11,12 @@ export const ticketsQuerySchema = z.strictObject({
     .datetime({ offset: true })
     .transform((value) => new Date(value))
     .optional(),
+  // CRM-2: closed tickets whose note is not in the CRM yet or is out of date.
+  // Only `true`: `false` would be a second, unspecified meaning
+  crmPending: z
+    .literal('true')
+    .transform(() => true)
+    .optional(),
 });
 
 export type TicketsQuery = z.infer<typeof ticketsQuerySchema>;
@@ -34,6 +40,9 @@ export const ticketResponseSchema = z.strictObject({
   requestType: z.string().nullable(),
   edrpou: z.string().nullable(),
   companyTitle: z.string().nullable(),
+  // D-60: note of the ticket in the CRM; null until the first write
+  crmNoteId: z.number().int().nullable(),
+  crmSyncedAt: z.iso.datetime().nullable(),
 });
 
 export type TicketResponse = z.infer<typeof ticketResponseSchema>;
@@ -55,6 +64,14 @@ export const ticketPatchSchema = z.strictObject({
 });
 
 export type TicketPatch = z.infer<typeof ticketPatchSchema>;
+
+// CRM-2: what n8n reports after it wrote the note. `syncedAt` is the
+// `updatedAt` of the ticket that n8n read, not the time of the write: a change
+// made while n8n was writing stays newer and the ticket is pending again
+export const crmNotePutSchema = z.strictObject({
+  noteId: z.number().int().positive(),
+  syncedAt: z.iso.datetime({ offset: true }).transform((v) => new Date(v)),
+});
 
 // digits only, so `1e3`, `1.5` and `-1` are not ids
 export const ticketIdSchema = z
