@@ -1,0 +1,137 @@
+{
+  "name": "Моніторинг сервісів → Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [0, 0],
+      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2001",
+      "name": "Кожні 5 хв"
+    },
+    {
+      "parameters": {
+        "jsCode": "// the services to ask: the list is here, not in each node (N8N-2)\nreturn [\n  { json: { name: 'call-journal', url: 'http://call-journal:3000/health' } },\n  { json: { name: 'uspacy-gateway', url: 'http://uspacy-gateway:3001/health' } },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [224, 0],
+      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2002",
+      "name": "Сервіси"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [448, 0],
+      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2003",
+      "name": "Опитати /health",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// one bot may serve several projects: the id of the service opens every message\nconst SERVICE = 'support-copilot';\nconst names = $('Сервіси').all().map((item) => item.json.name);\n// the last state of each service lives in the static data: a message goes out on a change only\nconst data = $getWorkflowStaticData('global');\nconst last = data.health ?? {};\nconst next = {};\nconst texts = [];\nconst time = new Date().toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });\n\n// the answer has a status code (any) or an error (no answer at all); only words of the body\n// are used, never its address or an error text, which could hold a phone\nconst stateOf = (result) => {\n  if (result.error !== undefined || result.statusCode === undefined) {\n    return { kind: 'down', why: 'немає відповіді' };\n  }\n  const body = result.body && typeof result.body === 'object' ? result.body : {};\n  if (result.statusCode === 200 && body.status === 'ok') {\n    return body.whisper === 'down'\n      ? { kind: 'degraded', why: 'Whisper не відповідає' }\n      : { kind: 'up', why: '' };\n  }\n  if (body.status === 'auth_failed') {\n    return { kind: 'down', why: 'шлюз не пройшов вхід в Uspacy, потрібна дія: перевірте пароль' };\n  }\n  if (body.status === 'unavailable') return { kind: 'down', why: 'Uspacy недоступний' };\n  if (body.db === 'down') return { kind: 'down', why: 'база даних недоступна' };\n  return { kind: 'down', why: 'відповідь ' + result.statusCode };\n};\n\n$input.all().forEach((item, index) => {\n  const name = names[index];\n  const now = stateOf(item.json);\n  const before = last[name];\n  next[name] = now;\n  const same = before && before.kind === now.kind && before.why === now.why;\n  if (same) return;\n  // the first look at a working service is not news\n  if (!before && now.kind === 'up') return;\n  const head = '[' + SERVICE + '] Сервіс «' + name + '» ';\n  const text = now.kind === 'up'\n    ? head + 'відновився (' + time + ')'\n    : head + (now.kind === 'down' ? 'не працює: ' : 'працює з обмеженням: ') + now.why + ' (' + time + ')';\n  texts.push({ json: { text } });\n});\ndata.health = next;\nreturn texts;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [672, 0],
+      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2004",
+      "name": "Зміни стану"
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [896, 0],
+      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2005",
+      "name": "Сповістити в Telegram",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Кожні 5 хв": {
+      "main": [
+        [
+          {
+            "node": "Сервіси",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сервіси": {
+      "main": [
+        [
+          {
+            "node": "Опитати /health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Опитати /health": {
+      "main": [
+        [
+          {
+            "node": "Зміни стану",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Зміни стану": {
+      "main": [
+        [
+          {
+            "node": "Сповістити в Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "saveDataSuccessExecution": "none"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

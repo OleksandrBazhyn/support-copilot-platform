@@ -485,3 +485,182 @@ describe('error-to-telegram.json', () => {
     expect(text).toContain('Тест');
   });
 });
+
+// N8N-2: the services answer /health, the owner is told only when a state
+// changes (up, degraded, down), never on every run.
+describe('monitor-health.json', () => {
+  const FILE = 'monitor-health.json';
+
+  const gateway = (body: unknown, statusCode = 503) => ({
+    json: { statusCode, body },
+  });
+  const journalUp = {
+    json: { statusCode: 200, body: { status: 'ok', db: 'up', whisper: 'up' } },
+  };
+  const gatewayUp = { json: { statusCode: 200, body: { status: 'ok' } } };
+  const noAnswer = { json: { error: { message: 'connect ECONNREFUSED' } } };
+
+  const nodeOf = async (name: string) => {
+    const workflow = await load(FILE);
+    return workflow.nodes.find((n) => n.name === name);
+  };
+
+  // a run of the node "Зміни стану": the results go in the order of the list
+  const check = async (
+    results: unknown[],
+    stored: Record<string, unknown> = {},
+  ): Promise<{ texts: string[]; stored: Record<string, unknown> }> => {
+    const services = (
+      runInNewContext(
+        `(function () {\n${(await nodeOf('Сервіси'))?.parameters['jsCode'] as string}\n})()`,
+        {},
+      ) as Array<{ json: { name: string } }>
+    ).map((item) => item.json);
+    const staticData: Record<string, unknown> = { health: stored };
+    const out = runInNewContext(
+      `(function () {\n${(await nodeOf('Зміни стану'))?.parameters['jsCode'] as string}\n})()`,
+      {
+        $input: { all: () => results },
+        $: (name: string) => {
+          expect(name).toBe('Сервіси');
+          return { all: () => services.map((json) => ({ json })) };
+        },
+        $getWorkflowStaticData: () => staticData,
+      },
+    ) as Array<{ json: { text: string } }>;
+    return {
+      texts: out.map((item) => item.json.text),
+      stored: staticData['health'] as Record<string, unknown>,
+    };
+  };
+
+  it('asks both services every five minutes and tells Telegram on a change', async () => {
+    const workflow = await load(FILE);
+    expect(workflow.nodes.map((n) => n.type)).toEqual([
+      'n8n-nodes-base.scheduleTrigger',
+      'n8n-nodes-base.code',
+      'n8n-nodes-base.httpRequest',
+      'n8n-nodes-base.code',
+      'n8n-nodes-base.telegram',
+    ]);
+    const schedule = workflow.nodes[0]!;
+    expect(JSON.stringify(schedule.parameters)).toContain(
+      '"minutesInterval":5',
+    );
+    const urls = (
+      runInNewContext(
+        `(function () {\n${workflow.nodes[1]!.parameters['jsCode'] as string}\n})()`,
+        {},
+      ) as Array<{ json: { name: string; url: string } }>
+    ).map((item) => item.json);
+    expect(urls).toEqual([
+      { name: 'call-journal', url: 'http://call-journal:3000/health' },
+      { name: 'uspacy-gateway', url: 'http://uspacy-gateway:3001/health' },
+    ]);
+  });
+
+  it('waits five seconds, takes any status as an answer and goes on when there is none', async () => {
+    const http = await nodeOf('Опитати /health');
+    expect(http?.parameters['url']).toBe('={{ $json.url }}');
+    expect(http?.parameters['options']).toEqual({
+      timeout: 5000,
+      response: { response: { fullResponse: true, neverError: true } },
+    });
+    expect((http as unknown as { onError: string }).onError).toBe(
+      'continueRegularOutput',
+    );
+    // the health routes are open: no key is sent
+    expect(http?.credentials).toBeUndefined();
+  });
+
+  it('is silent while everything is up, and remembers it', async () => {
+    const run = await check([journalUp, gatewayUp]);
+
+    expect(run.texts).toEqual([]);
+    expect(Object.keys(run.stored)).toEqual(['call-journal', 'uspacy-gateway']);
+  });
+
+  it('tells once that a service is down, with the id of the project', async () => {
+    const first = await check([noAnswer, gatewayUp]);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toMatch(
+      /^\[support-copilot\] Сервіс «call-journal» не працює: немає відповіді/,
+    );
+
+    const again = await check([noAnswer, gatewayUp], first.stored);
+    expect(again.texts).toEqual([]);
+  });
+
+  it('says the database when call-journal answers 503', async () => {
+    const run = await check([
+      gateway({ status: 'error', db: 'down', whisper: 'disabled' }),
+      gatewayUp,
+    ]);
+
+    expect(run.texts[0]).toContain('база даних недоступна');
+  });
+
+  it('tells apart a Uspacy outage and a password the gateway needs changed', async () => {
+    const down = await check([journalUp, gateway({ status: 'unavailable' })]);
+    const auth = await check([journalUp, gateway({ status: 'auth_failed' })]);
+
+    expect(down.texts[0]).toContain('Uspacy недоступний');
+    expect(auth.texts[0]).toContain('потрібна дія');
+  });
+
+  it('tells again when the cause changes, not when it stays', async () => {
+    const first = await check([journalUp, gateway({ status: 'unavailable' })]);
+    const next = await check(
+      [journalUp, gateway({ status: 'auth_failed' })],
+      first.stored,
+    );
+
+    expect(next.texts).toHaveLength(1);
+    expect(next.texts[0]).toContain('потрібна дія');
+  });
+
+  it('tells once that a service is back', async () => {
+    const down = await check([noAnswer, gatewayUp]);
+    const back = await check([journalUp, gatewayUp], down.stored);
+
+    expect(back.texts).toHaveLength(1);
+    expect(back.texts[0]).toContain('відновився');
+    expect((await check([journalUp, gatewayUp], back.stored)).texts).toEqual(
+      [],
+    );
+  });
+
+  it('calls Whisper down a degraded service, not a dead one', async () => {
+    const degraded = {
+      json: {
+        statusCode: 200,
+        body: { status: 'ok', db: 'up', whisper: 'down' },
+      },
+    };
+    const first = await check([degraded, gatewayUp]);
+
+    expect(first.texts[0]).toContain('працює з обмеженням');
+    expect((await check([degraded, gatewayUp], first.stored)).texts).toEqual(
+      [],
+    );
+    const back = await check([journalUp, gatewayUp], first.stored);
+    expect(back.texts[0]).toContain('відновився');
+  });
+
+  it('writes one message for each service that changed', async () => {
+    const run = await check([noAnswer, noAnswer]);
+
+    expect(run.texts).toHaveLength(2);
+  });
+
+  it('holds no address and no error text in the message', async () => {
+    const run = await check([
+      { json: { error: { message: 'getaddrinfo secret-host 380000000001' } } },
+      gatewayUp,
+    ]);
+
+    expect(run.texts[0]).not.toContain('secret-host');
+    expect(run.texts[0]).not.toContain('380000000001');
+  });
+});
