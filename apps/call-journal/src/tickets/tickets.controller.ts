@@ -18,6 +18,7 @@ import {
   crmNotesPutSchema,
   type TicketResponse,
   ticketIdSchema,
+  ticketPatchQuerySchema,
   ticketPatchSchema,
   ticketResponseSchema,
   ticketsQuerySchema,
@@ -190,9 +191,16 @@ export class TicketsController {
   async patch(
     @Param('id') rawId: string,
     @Body() rawBody: unknown,
+    @Query() rawQuery: unknown,
   ): Promise<TicketResponse> {
     const id = ticketIdSchema.safeParse(rawId);
     if (!id.success) throw new BadRequestException({ error: 'invalid id' });
+    const query = ticketPatchQuerySchema.safeParse(rawQuery);
+    if (!query.success) {
+      throw new BadRequestException({
+        error: `invalid query: ${fieldsOf(query.error.issues).join(', ')}`,
+      });
+    }
     const body = ticketPatchSchema.safeParse(rawBody ?? {});
     if (!body.success) {
       throw new BadRequestException({
@@ -208,6 +216,9 @@ export class TicketsController {
       where: { id: id.data },
     });
     if (!current) throw new NotFoundException({ error: 'ticket not found' });
+    if (query.data.ifNoEdrpou && current.edrpou !== null) {
+      throw new ConflictException({ error: 'edrpou already set' });
+    }
 
     const { edrpou, companyTitle, summary, status, isTechnical } = body.data;
     const updated = await this.prisma.ticket.update({

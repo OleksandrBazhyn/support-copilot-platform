@@ -204,6 +204,55 @@ describe('/api/tickets (e2e)', () => {
       expect(row?.edrpou).toBeNull();
     });
 
+    describe('ifNoEdrpou', () => {
+      const patchIf = (id: number, body: unknown, query = '?ifNoEdrpou=true') =>
+        request(app.getHttpServer())
+          .patch(`/api/tickets/${id}${query}`)
+          .set('X-API-Key', KEY)
+          .send(body as object);
+
+      it('writes the code of a ticket that has none', async () => {
+        const ticket = await makeTicket(T0);
+
+        const response = await patchIf(ticket.id, {
+          edrpou: '12345678',
+        }).expect(200);
+
+        expect(response.body).toMatchObject({ edrpou: '12345678' });
+      });
+
+      it('answers 409 and changes nothing when the ticket already has a code', async () => {
+        const ticket = await makeTicket(T0);
+        await patch(ticket.id, { edrpou: '11111111' }).expect(200);
+
+        await patchIf(ticket.id, { edrpou: '22222222' }).expect(409, {
+          error: 'edrpou already set',
+        });
+
+        const row = await db.prisma.ticket.findUnique({
+          where: { id: ticket.id },
+        });
+        expect(row?.edrpou).toBe('11111111');
+      });
+
+      it('lets a plain patch replace the code, as before', async () => {
+        const ticket = await makeTicket(T0);
+        await patch(ticket.id, { edrpou: '11111111' }).expect(200);
+
+        await patch(ticket.id, { edrpou: '22222222' }).expect(200);
+      });
+
+      it('rejects a value other than true', async () => {
+        const ticket = await makeTicket(T0);
+
+        await patchIf(
+          ticket.id,
+          { edrpou: '12345678' },
+          '?ifNoEdrpou=1',
+        ).expect(400);
+      });
+    });
+
     it('changes the given fields, answers like the list and moves updatedAt', async () => {
       const ticket = await makeTicket(T0);
 

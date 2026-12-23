@@ -77,6 +77,12 @@ export const ticketPatchSchema = z.strictObject({
   isTechnical: z.boolean().optional(),
 });
 
+// D-78: the handler of the codes writes only into a ticket that still has none,
+// so a code set by the owner in the meantime is not replaced
+export const ticketPatchQuerySchema = z.strictObject({
+  ifNoEdrpou: z.literal('true').optional(),
+});
+
 export type TicketPatch = z.infer<typeof ticketPatchSchema>;
 
 // CRM-2, D-77: what n8n reports after it wrote the notes. `syncedAt` is the

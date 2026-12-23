@@ -1,0 +1,266 @@
+{
+  "name": "Прив'язка ЄДРПОУ до звернень",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 9-19 * * 1-5"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        -144
+      ],
+      "id": "3054001b-bdc6-58d4-8049-c6fc414a5af4",
+      "name": "Кожні 15 хв"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "6b22c1da-33a0-558b-b9e2-a0744c862107",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "url": "http://call-journal:3000/api/tickets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "withoutEdrpou",
+              "value": "true"
+            },
+            {
+              "name": "updatedSince",
+              "value": "={{ $now.minus({ days: 7 }).toUTC().toISO() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        -64
+      ],
+      "id": "7f901ce5-e89e-5e32-9c96-e461a0a5624d",
+      "name": "Звернення без ЄДРПОУ",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account CallJournal"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://uspacy-gateway:3001/companies-by-phone",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ phone: $json.contact }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        -64
+      ],
+      "id": "8fce5524-8e40-542d-ada1-fd0980cd53e7",
+      "name": "Компанії за телефоном",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account Uspacy"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ticket = $('Звернення без ЄДРПОУ').item.json;\n// a failed lookup (the gateway is down, the phone is not valid) has `error` and no list\nif ($json.error !== undefined || !Array.isArray($json.companies)) {\n  return { json: { id: ticket.id, skip: true, failed: true } };\n}\nconst found = $json.companies.find((c) => typeof c.edrpou === 'string' && c.edrpou !== '');\nif (!found) return { json: { id: ticket.id, skip: true } };\nconst title = typeof found.title === 'string' ? found.title.trim().slice(0, 300) : '';\nconst body = { edrpou: found.edrpou };\nif (title) body.companyTitle = title;\nreturn { json: { id: ticket.id, skip: false, body } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -64
+      ],
+      "id": "246a9ca6-631a-5eab-af92-6a442a5eae09",
+      "name": "Обрати компанію"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "5ce4806b-fc81-512b-be55-26d095e2a5e3",
+              "leftValue": "={{ $json.skip === false }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        896,
+        -64
+      ],
+      "id": "c40c8e7c-1bf4-584c-9c57-db7d429908bf",
+      "name": "Є код?"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=http://call-journal:3000/api/tickets/{{ $json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {},
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ifNoEdrpou",
+              "value": "true"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1120,
+        -64
+      ],
+      "id": "8925918c-076a-53e0-890b-32c168bdcb39",
+      "name": "Записати ЄДРПОУ у звернення",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account CallJournal"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Звернення без ЄДРПОУ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Кожні 15 хв": {
+      "main": [
+        [
+          {
+            "node": "Звернення без ЄДРПОУ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Звернення без ЄДРПОУ": {
+      "main": [
+        [
+          {
+            "node": "Компанії за телефоном",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Компанії за телефоном": {
+      "main": [
+        [
+          {
+            "node": "Обрати компанію",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Обрати компанію": {
+      "main": [
+        [
+          {
+            "node": "Є код?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Є код?": {
+      "main": [
+        [
+          {
+            "node": "Записати ЄДРПОУ у звернення",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Europe/Kyiv",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
