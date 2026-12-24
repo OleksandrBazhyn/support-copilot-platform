@@ -509,6 +509,43 @@ describe('ProcessingService', () => {
     expect(callsService.claimNext).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [
+      'postpone',
+      () =>
+        transcriber.transcribe.mockRejectedValue(
+          new TranscriberUnavailableError('whisper unavailable'),
+        ),
+    ],
+    [
+      'retryLater',
+      () =>
+        transcriber.transcribe.mockRejectedValue(new ProcessingError('bad')),
+    ],
+  ])(
+    'does not stop the worker when %s itself fails; the call waits for releaseStale',
+    async (method, fail) => {
+      fail();
+      callsService[method as 'postpone' | 'retryLater'].mockRejectedValue(
+        new Error('database is locked: 380000000001'),
+      );
+      const error = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const service = create();
+
+      await expect(service.tick()).resolves.toBeUndefined();
+      // the flag is released: the next run goes on
+      await service.tick();
+
+      expect(callsService.claimNext).toHaveBeenCalledTimes(2);
+      // the log has the error class, not the text with the phone
+      const logged = error.mock.calls.map((args) => String(args[0])).join('\n');
+      expect(logged).toContain('worker failed');
+      expect(logged).not.toContain('380000000001');
+    },
+  );
+
   it('keeps working after a failed run', async () => {
     const service = create();
     callsService.claimNext.mockRejectedValueOnce(new Error('db'));
