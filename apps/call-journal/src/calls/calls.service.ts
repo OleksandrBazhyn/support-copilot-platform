@@ -25,7 +25,7 @@ export type NewCall = Pick<
   | 'error'
 >;
 
-const STALE_AFTER_MS = 10 * 60 * 1000;
+export const STALE_AFTER_MS = 10 * 60 * 1000;
 const RETRY_STEP_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const UNAVAILABLE_PAUSE_MS = 60 * 1000;

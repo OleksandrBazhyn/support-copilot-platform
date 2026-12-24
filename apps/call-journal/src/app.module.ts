@@ -11,6 +11,7 @@ import { BackupModule } from './backup/backup.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { HealthModule } from './health/health.module.js';
 import { TicketsModule } from './tickets/tickets.module.js';
+import { EventsModule } from './events/events.module.js';
 import { StatsModule } from './stats/stats.module.js';
 
 @Module({
@@ -25,6 +26,7 @@ import { StatsModule } from './stats/stats.module.js';
     HealthModule,
     TicketsModule,
     StatsModule,
+    EventsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
