@@ -1009,6 +1009,17 @@ describe('ticket-context.json', () => {
       text: '# Звернення №1',
       code: 200,
     });
+    // n8n may put the text in `data` of the body or of the item
+    expect(
+      await answer({ statusCode: 200, body: { data: '# Текст' } }),
+    ).toEqual({
+      text: '# Текст',
+      code: 200,
+    });
+    expect(await answer({ statusCode: 200, data: '# Текст' })).toEqual({
+      text: '# Текст',
+      code: 200,
+    });
     expect(await answer({ valid: false, text: 'Вкажіть id' })).toEqual({
       text: 'Вкажіть id',
       code: 400,
@@ -1026,6 +1037,18 @@ describe('ticket-context.json', () => {
       code: 502,
     });
     expect(await answer({ error: 'down' })).toMatchObject({ code: 502 });
+  });
+
+  it('names the fields of an answer it does not understand, never a value', async () => {
+    const [out] = await run('Відповідь', {
+      statusCode: 200,
+      body: { secret: 'Розмова 380000000001' },
+    });
+
+    expect(out!.json['code']).toBe(502);
+    expect(out!.json['text']).toMatch(/поля: statusCode, body; body: object/);
+    expect(JSON.stringify(out!.json)).not.toContain('380000000001');
+    expect(JSON.stringify(out!.json)).not.toContain('Розмова');
   });
 
   it('never repeats a body it does not know', async () => {
