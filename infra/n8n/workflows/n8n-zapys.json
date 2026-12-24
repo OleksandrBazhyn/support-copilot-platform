@@ -1,0 +1,396 @@
+{
+  "id": "SMSislg0gZiN2FM4",
+  "name": "Запис на відвідування офісу",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Запис на отримання ключів",
+        "formDescription": "Дані клієнта. Вільний час оберете на наступному кроці.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Код ЄДРПОУ або ІПН",
+              "placeholder": "8 або 10 цифр"
+            },
+            {
+              "fieldLabel": "Назва підприємства",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Додаткова інформація",
+              "placeholder": "Наприклад: 1 КЕП на 1 рік"
+            },
+            {
+              "fieldLabel": "Контактна особа"
+            },
+            {
+              "fieldLabel": "Телефон",
+              "placeholder": "0XX XXX XX XX",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Оплата",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "лікпей"
+                  },
+                  {
+                    "option": "платіжка"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Хто записав",
+              "placeholder": "Якщо порожньо, буде Бажин"
+            }
+          ]
+        },
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Далі"
+        }
+      },
+      "id": "d1dce898-2643-4f9d-a797-33f0fa071be5",
+      "name": "Дані клієнта",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        -992,
+        -80
+      ],
+      "webhookId": "eac3f05f-1d87-46df-ab86-3e5134ba75ed"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "url",
+              "name": "url",
+              "value": "REPLACE_WITH_ZAPYS_URL",
+              "type": "string"
+            },
+            {
+              "id": "token",
+              "name": "token",
+              "value": "REPLACE_WITH_ZAPYS_TOKEN",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c428abb6-90ac-4e16-87f4-5b316913170e",
+      "name": "Налаштування",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -768,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Налаштування').first().json.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ token: $('Налаштування').first().json.token, action: 'slots' }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "8ff226c6-a531-42aa-b8e6-c684b7ae7498",
+      "name": "Вільні години",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -544,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\n// Якщо повернулися сюди після відмови, показуємо причину\nlet notice = '';\ntry { notice = $('Результат').first().json.message || ''; } catch (e) {}\nconst options = (r.days || []).flatMap(d => d.times.map(t => ({\n  option: `${d.date.split('-').reverse().join('.')}, ${d.weekday}, ${t}`,\n})));\nlet message = '';\nif (r.status === 'unauthorized') message = 'Невірний API_TOKEN у вузлі «Налаштування».';\nelse if (r.status !== 'ok') message = 'Не вдалося отримати вільні години. Перевірте посилання у вузлі «Налаштування».';\nelse if (!options.length) message = 'Вільних годин немає.';\nreturn [{ json: {\n  next: message ? 'stop' : 'choose',\n  title: 'Запис не створено',\n  message,\n  notice: notice || 'Години взято з таблиці щойно.',\n  fields: JSON.stringify([{ fieldLabel: 'Вільний час', fieldType: 'dropdown', requiredField: true, fieldOptions: { values: options } }]),\n} }];"
+      },
+      "id": "62c0e4aa-4fcc-4dfa-9767-d0a29f6152cc",
+      "name": "Список годин",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -336,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "choose",
+              "leftValue": "={{ $json.next }}",
+              "rightValue": "choose",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "09d37a87-9271-4445-89b5-552dbc26595a",
+      "name": "Є години?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -112,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "defineForm": "json",
+        "jsonOutput": "={{ $json.fields }}",
+        "options": {
+          "formTitle": "Оберіть час",
+          "formDescription": "={{ $json.notice }}",
+          "buttonLabel": "Записати"
+        }
+      },
+      "id": "a7989a4d-da03-486c-9e0f-89d12cd53175",
+      "name": "Вибір часу",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        112,
+        -80
+      ],
+      "webhookId": "e39171b4-5ebb-429b-b0c6-16ee982f1976"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Налаштування').first().json.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => {\n  const c = $('Дані клієнта').first().json;\n  const [d, , t] = $json['Вільний час'].split(', ');\n  return JSON.stringify({\n    token: $('Налаштування').first().json.token, action: 'book',\n    date: d.split('.').reverse().join('-'), time: t,\n    code: c['Код ЄДРПОУ або ІПН'], name: c['Назва підприємства'], info: c['Додаткова інформація'],\n    person: c['Контактна особа'], phone: c['Телефон'], payment: c['Оплата'],\n    source: c['Хто записав'] || 'Бажин',\n  });\n})() }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "866054a7-fc59-441b-8462-a922c4252bf4",
+      "name": "Записати",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        336,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst c = $('Дані клієнта').first().json;\nif (r.status === 'ok') {\n  const when = `${r.date.split('-').reverse().join('.')} о ${r.time}`;\n  return [{ json: { next: 'done', title: 'Записано', message: `${c['Назва підприємства']}: ${when}. Рядок у таблиці перевірено.` } }];\n}\nif (r.status === 'busy') {\n  return [{ json: { next: 'again', message: 'Цей час щойно зайняли. Оберіть інший.' } }];\n}\nreturn [{ json: { next: 'stop', title: 'Запис не створено', message: (r.status && r.message) || 'Немає підтвердження від таблиці. Перевірте графік перед повторним записом.' } }];"
+      },
+      "id": "55af0a2f-f427-4199-9192-dde61be223cd",
+      "name": "Результат",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        544,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "again",
+              "leftValue": "={{ $json.next }}",
+              "rightValue": "again",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "52fc58d0-db18-4042-b7cd-f8e37e2fe5cf",
+      "name": "Час зайняли?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        768,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "={{ $json.title }}",
+        "completionMessage": "={{ $json.message }}",
+        "options": {}
+      },
+      "id": "cf2424cb-15c1-43a9-8a3d-5c04e684cf46",
+      "name": "Підсумок",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        992,
+        80
+      ],
+      "webhookId": "d07fffa3-d6ca-4363-86d0-8a62aa6755e3"
+    }
+  ],
+  "connections": {
+    "Дані клієнта": {
+      "main": [
+        [
+          {
+            "node": "Налаштування",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Налаштування": {
+      "main": [
+        [
+          {
+            "node": "Вільні години",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Вільні години": {
+      "main": [
+        [
+          {
+            "node": "Список годин",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Список годин": {
+      "main": [
+        [
+          {
+            "node": "Є години?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Є години?": {
+      "main": [
+        [
+          {
+            "node": "Вибір часу",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Підсумок",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Вибір часу": {
+      "main": [
+        [
+          {
+            "node": "Записати",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Записати": {
+      "main": [
+        [
+          {
+            "node": "Результат",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Результат": {
+      "main": [
+        [
+          {
+            "node": "Час зайняли?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Час зайняли?": {
+      "main": [
+        [
+          {
+            "node": "Вільні години",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Підсумок",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "tags": []
+}

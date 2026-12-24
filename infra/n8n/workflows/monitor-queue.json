@@ -1,5 +1,7 @@
 {
+  "id": "QU1lKQ2dxt7u8kh2",
   "name": "Моніторинг черги → Telegram",
+  "active": true,
   "nodes": [
     {
       "parameters": {
@@ -15,10 +17,10 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        0,
+        -336,
         0
       ],
-      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3001",
+      "id": "c46edcac-719e-4ceb-9ea1-c72f3df1ef66",
       "name": "Кожні 10 хв"
     },
     {
@@ -27,22 +29,22 @@
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
-          "timeout": 10000,
           "response": {
             "response": {
               "fullResponse": true,
               "neverError": true
             }
-          }
+          },
+          "timeout": 10000
         }
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        224,
+        -112,
         0
       ],
-      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3002",
+      "id": "36e942a7-d559-4403-8c42-d3b4db676920",
       "name": "Стан черги",
       "credentials": {
         "httpHeaderAuth": {
@@ -58,10 +60,10 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        448,
+        112,
         0
       ],
-      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3003",
+      "id": "bf109596-20fe-4ae2-aa9e-87117f496957",
       "name": "Зміни стану"
     },
     {
@@ -75,11 +77,12 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        672,
+        336,
         0
       ],
-      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3004",
+      "id": "1c310140-1164-4da0-a7a1-bb0215ebec76",
       "name": "Сповістити в Telegram",
+      "webhookId": "07a6578a-1860-49cb-a16f-d44d75654693",
       "credentials": {
         "telegramApi": {
           "name": "Telegram account"
@@ -87,7 +90,6 @@
       }
     }
   ],
-  "pinData": {},
   "connections": {
     "Кожні 10 хв": {
       "main": [
@@ -123,13 +125,10 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
-    "timezone": "Europe/Kyiv",
-    "saveDataSuccessExecution": "none"
-  },
-  "meta": {
-    "templateCredsSetupCompleted": true
+    "binaryMode": "separate"
   },
   "tags": []
 }
