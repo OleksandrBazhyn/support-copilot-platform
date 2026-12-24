@@ -4,10 +4,11 @@ import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 
 // `shutdown`: the app is stopping; `pre-migrate`: migrations are about to run;
-// `pre-reset`: reset-tickets-cli is about to delete the tickets.
+// `pre-reset`: reset-tickets-cli is about to delete the tickets; `daily`: the
+// nightly snapshot for a stop that no hook sees (`kill -9`, OOM, power loss).
 // Each kind is rotated on its own, so frequent restarts cannot push out the
 // copy made before a migration.
-export type BackupKind = 'shutdown' | 'pre-migrate' | 'pre-reset';
+export type BackupKind = 'shutdown' | 'pre-migrate' | 'pre-reset' | 'daily';
 
 // UTC, with milliseconds: names sort by time and never collide
 const stamp = (date: Date) =>
