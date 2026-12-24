@@ -48,7 +48,13 @@ export function sanitizeWorkflow(workflow, locals) {
     for (const [placeholder, value] of plain) {
       if (text === value) return placeholder;
     }
-    return text;
+    // a value inside a longer text (a date in the code of a node); a short value
+    // would hit words by chance, so only a value of 6 characters or more
+    let inside = text;
+    for (const [placeholder, value] of plain) {
+      if (value.length >= 6) inside = inside.split(value).join(placeholder);
+    }
+    return inside;
   };
 
   const nodes = workflow.nodes.map((node) => {
@@ -92,16 +98,25 @@ export function sanitizeWorkflow(workflow, locals) {
 export function restoreWorkflow(workflow, locals) {
   const missing = new Set();
   const restored = mapStrings(workflow, (text, parent) => {
-    if (!PLACEHOLDER.test(text)) return text;
-    const real = locals[text];
-    if (real === undefined) {
-      missing.add(text);
-      return text;
+    if (PLACEHOLDER.test(text)) {
+      const real = locals[text];
+      if (real === undefined) {
+        missing.add(text);
+        return text;
+      }
+      // a node that takes the sheet by its id wants the id, not the link
+      const id = sheetIdOf(real);
+      if (id !== null && isObject(parent) && parent.mode === 'id') return id;
+      return real;
     }
-    // a node that takes the sheet by its id wants the id, not the link
-    const id = sheetIdOf(real);
-    if (id !== null && isObject(parent) && parent.mode === 'id') return id;
-    return real;
+    // a placeholder inside a longer text (the code of a node)
+    return text.replace(/REPLACE_WITH_[A-Z0-9_]+/g, (found) => {
+      if (locals[found] === undefined) {
+        missing.add(found);
+        return found;
+      }
+      return locals[found];
+    });
   });
   return { workflow: restored, missing: [...missing].sort() };
 }

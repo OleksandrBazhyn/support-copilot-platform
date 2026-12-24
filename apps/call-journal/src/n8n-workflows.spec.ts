@@ -152,7 +152,8 @@ describe('bind-edrpou.json', () => {
     );
     expect(JSON.stringify(write?.parameters)).toContain('ifNoEdrpou');
     expect(lookup?.parameters['options']).toEqual({
-      batching: { batch: { batchSize: 1, batchInterval: 1000 } },
+      // n8n leaves out `batchInterval`: its default is 1000 ms, one a second
+      batching: { batch: { batchSize: 1 } },
     });
   });
 
@@ -386,7 +387,8 @@ describe('crm-notes.json', () => {
     const workflow = await load('crm-notes.json');
     const node = workflow.nodes.find((n) => n.name === 'Записати нотатки');
     expect(node?.parameters['options']).toEqual({
-      batching: { batch: { batchSize: 1, batchInterval: 1000 } },
+      // n8n leaves out `batchInterval`: its default is 1000 ms, one a second
+      batching: { batch: { batchSize: 1 } },
     });
   });
 });
@@ -555,8 +557,10 @@ describe('monitor-health.json', () => {
       'n8n-nodes-base.telegram',
     ]);
     const schedule = workflow.nodes[0]!;
-    expect(JSON.stringify(schedule.parameters)).toContain(
-      '"minutesInterval":5',
+    // n8n leaves out a value that is its default: `minutesInterval` is 5 by default
+    expect(JSON.stringify(schedule.parameters)).toContain('"field":"minutes"');
+    expect(JSON.stringify(schedule.parameters)).not.toContain(
+      'minutesInterval',
     );
     const urls = (
       runInNewContext(

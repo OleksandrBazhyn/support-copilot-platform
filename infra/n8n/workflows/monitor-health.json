@@ -149,7 +149,8 @@
     "errorWorkflow": "EhNB5uzKOvQV1x0K",
     "timezone": "Europe/Kyiv",
     "callerPolicy": "workflowsFromSameOwner",
-    "availableInMCP": false
+    "availableInMCP": false,
+    "saveDataSuccessExecution": "none"
   },
   "tags": []
 }

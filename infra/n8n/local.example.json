@@ -5,5 +5,6 @@
   "REPLACE_WITH_ZAPYS_URL": "",
   "REPLACE_WITH_ZAPYS_TOKEN": "",
   "REPLACE_WITH_RESPONSIBLE": "<прізвище зі списку «Відповідальний»>",
-  "REPLACE_WITH_CHAT_ID": "<id чату Telegram>"
+  "REPLACE_WITH_CHAT_ID": "<id чату Telegram>",
+  "REPLACE_WITH_START_DATE": "<дата, з якої звернення йдуть у CRM, напр. 2026-12-24T00:00:00+02:00>"
 }

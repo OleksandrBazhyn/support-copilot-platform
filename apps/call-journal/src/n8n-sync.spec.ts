@@ -135,6 +135,42 @@ describe('sanitizeWorkflow (D-87)', () => {
     expect(text.match(/REPLACE_WITH_SPREADSHEET_URL/g)).toHaveLength(2);
   });
 
+  it('puts a placeholder in place of a value inside the code of a node', () => {
+    const workflow = raw();
+    workflow.nodes[1]!.parameters = {
+      chatId: 'REPLACE_WITH_CHAT_ID',
+      jsCode: "const START = Date.parse('2026-12-23T00:00:00+02:00');",
+    };
+    const withDate = {
+      ...locals,
+      REPLACE_WITH_START_DATE: '2026-12-23T00:00:00+02:00',
+    };
+
+    const clean = sanitizeWorkflow(workflow, withDate);
+
+    expect(clean.nodes[1]?.parameters['jsCode']).toBe(
+      "const START = Date.parse('REPLACE_WITH_START_DATE');",
+    );
+    expect(
+      restoreWorkflow(clean, withDate).workflow.nodes[1]?.parameters['jsCode'],
+    ).toBe("const START = Date.parse('2026-12-23T00:00:00+02:00');");
+  });
+
+  it('does not touch a short value inside a longer text', () => {
+    const workflow = raw();
+    workflow.nodes[1]!.parameters = {
+      chatId: 'REPLACE_WITH_CHAT_ID',
+      text: 'a short ab word',
+    };
+
+    const clean = sanitizeWorkflow(workflow, {
+      ...locals,
+      REPLACE_WITH_X: 'ab',
+    });
+
+    expect(clean.nodes[1]?.parameters['text']).toBe('a short ab word');
+  });
+
   it('does not change its input', () => {
     const workflow = raw();
     const before = JSON.stringify(workflow);
