@@ -210,6 +210,16 @@ describe('findLeaks (D-87)', () => {
     expect(JSON.stringify(leaks)).not.toContain('abcdefghijklmn');
   });
 
+  it('does not take a long word without digits for a token (a class name in markup)', () => {
+    const workflow = raw();
+    workflow.nodes[1]!.parameters = {
+      chatId: 'REPLACE_WITH_CHAT_ID',
+      text: '<p class="someVeryLongClassNameOfTheEditorMarkup">x</p>',
+    };
+
+    expect(findLeaks(sanitizeWorkflow(workflow, locals))).toEqual([]);
+  });
+
   it('does not take ids of nodes and placeholders for tokens', () => {
     const workflow = raw();
     workflow.nodes[1]!.parameters = {

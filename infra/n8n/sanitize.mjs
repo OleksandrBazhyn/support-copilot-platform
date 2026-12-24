@@ -112,7 +112,8 @@ const hasPhone = (text) => /(?<!\d)380\d{9}(?!\d)/.test(text);
 const hasEmail = (text) => /[\w.+-]+@[\w-]+\.[\w.-]+/.test(text);
 const hasToken = (text) =>
   [...text.matchAll(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g)].some(
-    ([match]) => !UUID.test(match) && !match.startsWith('REPLACE_WITH_'),
+    // real keys have digits; a long word without them is a name or a class in markup
+    ([match]) => /\d/.test(match) && !UUID.test(match) && !match.startsWith('REPLACE_WITH_'),
   );
 
 const REASONS = [

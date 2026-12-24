@@ -1,6 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import {
+  findLeaks,
+  type Workflow as Clean,
+} from '../../../infra/n8n/sanitize.mjs';
 
 const WORKFLOWS_DIR = join(import.meta.dirname, '../../../infra/n8n/workflows');
 
@@ -47,6 +51,12 @@ describe('n8n workflows in git (D-14)', async () => {
           expect(credential).not.toHaveProperty('id');
         }
       }
+    });
+
+    // D-87: the same check as `npm run n8n:check` in CI
+    it('has no link of a sheet, chat, phone, mail or token', async () => {
+      const workflow = (await load(file)) as unknown as Clean;
+      expect(findLeaks(workflow)).toEqual([]);
     });
 
     it('connects only nodes that exist', async () => {
