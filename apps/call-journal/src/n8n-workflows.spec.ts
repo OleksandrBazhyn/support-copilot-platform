@@ -664,3 +664,243 @@ describe('monitor-health.json', () => {
     expect(run.texts[0]).not.toContain('380000000001');
   });
 });
+
+// D-86, N8N-3: the owner is told when the queue does not move: a call failed,
+// hangs, or waits too long. Only ids, counts and the safe reason (the same text
+// the call keeps in `calls.error`) go into a message.
+describe('monitor-queue.json', () => {
+  const FILE = 'monitor-queue.json';
+  const NOW = new Date('2026-01-15T12:00:00Z');
+
+  const nodeOf = async (name: string) =>
+    (await load(FILE)).nodes.find((n) => n.name === name);
+
+  const queue = (override: Record<string, unknown> = {}) => ({
+    json: {
+      statusCode: 200,
+      body: {
+        counts: {},
+        waiting: { due: 0, resting: 0, oldestDueAt: null },
+        stale: 0,
+        failedLast24h: 0,
+        attention: [],
+        ...override,
+      },
+    },
+  });
+  const failed = (id: number, detail: string | null = 'invalid answer') => ({
+    id,
+    status: 'FAILED',
+    since: '2026-01-15T11:00:00.000Z',
+    detail,
+  });
+  const waiting = (due: number, minutesAgo: number) =>
+    queue({
+      waiting: {
+        due,
+        resting: 0,
+        oldestDueAt: new Date(
+          NOW.getTime() - minutesAgo * 60_000,
+        ).toISOString(),
+      },
+    });
+
+  // one run of the node "Зміни стану" at NOW; `stored` is the static data
+  const check = async (
+    answer: unknown,
+    stored?: Record<string, unknown>,
+  ): Promise<{ texts: string[]; stored: Record<string, unknown> }> => {
+    const staticData: Record<string, unknown> = { queue: stored };
+    const RealDate = Date;
+    class FixedDate extends RealDate {
+      constructor(...args: unknown[]) {
+        super(...((args.length ? args : [NOW.getTime()]) as [number]));
+      }
+      static override now() {
+        return NOW.getTime();
+      }
+    }
+    const out = runInNewContext(
+      `(function () {\n${(await nodeOf('Зміни стану'))?.parameters['jsCode'] as string}\n})()`,
+      {
+        $input: { first: () => answer },
+        $getWorkflowStaticData: () => staticData,
+        Date: FixedDate,
+      },
+    ) as Array<{ json: { text: string } }>;
+    return {
+      texts: out.map((item) => item.json.text),
+      stored: staticData['queue'] as Record<string, unknown>,
+    };
+  };
+
+  it('asks the queue every ten minutes with the key of call-journal and tells Telegram', async () => {
+    const workflow = await load(FILE);
+    expect(workflow.nodes.map((n) => n.type)).toEqual([
+      'n8n-nodes-base.scheduleTrigger',
+      'n8n-nodes-base.httpRequest',
+      'n8n-nodes-base.code',
+      'n8n-nodes-base.telegram',
+    ]);
+    expect(JSON.stringify(workflow.nodes[0]!.parameters)).toContain(
+      '"minutesInterval":10',
+    );
+    const http = workflow.nodes[1]!;
+    expect(http.parameters['url']).toBe('http://call-journal:3000/api/queue');
+    expect(http.parameters['genericAuthType']).toBe('httpHeaderAuth');
+    expect(http.credentials).toEqual({
+      httpHeaderAuth: { name: 'Header Auth account CallJournal' },
+    });
+    expect(http.parameters['options']).toEqual({
+      timeout: 10000,
+      response: { response: { fullResponse: true, neverError: true } },
+    });
+    expect((http as unknown as { onError: string }).onError).toBe(
+      'continueRegularOutput',
+    );
+    expect(workflow.settings?.['saveDataSuccessExecution']).toBe('none');
+    // the chat is set on import, as in the other workflows
+    expect(workflow.nodes[3]!.parameters['chatId']).toBe(
+      'REPLACE_WITH_CHAT_ID',
+    );
+  });
+
+  it('is silent while the queue moves', async () => {
+    const run = await check(waiting(2, 5));
+
+    expect(run.texts).toEqual([]);
+  });
+
+  it('tells about a failed call once, with its id and the reason', async () => {
+    const answer = queue({ failedLast24h: 1, attention: [failed(7)] });
+
+    const first = await check(answer);
+    const again = await check(answer, first.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toMatch(/^\[support-copilot\] /);
+    expect(first.texts[0]).toContain('7');
+    expect(first.texts[0]).toContain('invalid answer');
+    expect(again.texts).toEqual([]);
+  });
+
+  it('tells about a new failed call, not about the old one again', async () => {
+    const first = await check(
+      queue({ failedLast24h: 1, attention: [failed(7)] }),
+    );
+
+    const next = await check(
+      queue({ failedLast24h: 2, attention: [failed(7), failed(9, null)] }),
+      first.stored,
+    );
+
+    expect(next.texts).toHaveLength(1);
+    expect(next.texts[0]).toContain('9');
+    expect(next.texts[0]).not.toContain('invalid answer');
+  });
+
+  it('masks a long number in the reason: it could be a phone', async () => {
+    const run = await check(
+      queue({
+        failedLast24h: 1,
+        attention: [failed(7, 'odd answer for 380000000001')],
+      }),
+    );
+
+    expect(run.texts[0]).not.toContain('380000000001');
+  });
+
+  it('puts all the new failed calls of a run into one message', async () => {
+    const run = await check(
+      queue({ failedLast24h: 3, attention: [failed(1), failed(2), failed(3)] }),
+    );
+
+    expect(run.texts).toHaveLength(1);
+  });
+
+  it('tells once that calls hang, and once that they do not', async () => {
+    const hung = queue({
+      stale: 2,
+      attention: [
+        {
+          id: 4,
+          status: 'SUMMARIZING',
+          since: '2026-01-15T11:00:00.000Z',
+          detail: null,
+        },
+      ],
+    });
+
+    const first = await check(hung);
+    const again = await check(hung, first.stored);
+    const back = await check(queue(), again.stored);
+    const quiet = await check(queue(), back.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toContain('2');
+    expect(again.texts).toEqual([]);
+    expect(back.texts).toHaveLength(1);
+    expect(quiet.texts).toEqual([]);
+  });
+
+  it('tells that the queue stands when a call waits for over half an hour', async () => {
+    const stands = await check(waiting(3, 45));
+    const sameStill = await check(waiting(4, 60), stands.stored);
+    const moves = await check(waiting(1, 2), sameStill.stored);
+
+    expect(stands.texts).toHaveLength(1);
+    expect(stands.texts[0]).toContain('3');
+    expect(stands.texts[0]).toContain('45');
+    expect(sameStill.texts).toEqual([]);
+    expect(moves.texts).toHaveLength(1);
+  });
+
+  it('does not call a wait of half an hour a stand', async () => {
+    expect((await check(waiting(1, 30))).texts).toEqual([]);
+    expect((await check(waiting(1, 31))).texts).toHaveLength(1);
+  });
+
+  it('tells once that the key is rejected, and says nothing about a service that is down', async () => {
+    const rejected = {
+      json: { statusCode: 401, body: { error: 'unauthorized' } },
+    };
+    const noAnswer = { json: { error: { message: 'connect ECONNREFUSED' } } };
+
+    const first = await check(rejected);
+    const again = await check(rejected, first.stored);
+    const down = await check(noAnswer, again.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toContain('ключ');
+    expect(again.texts).toEqual([]);
+    // monitor-health tells that call-journal is down; no second message here
+    expect(down.texts).toEqual([]);
+  });
+
+  it('keeps what it knew while the service does not answer', async () => {
+    const stands = await check(waiting(3, 45));
+
+    const down = await check(
+      { json: { error: { message: 'timeout' } } },
+      stands.stored,
+    );
+    const back = await check(waiting(3, 47), down.stored);
+
+    expect(down.texts).toEqual([]);
+    expect(back.texts).toEqual([]);
+  });
+
+  it('remembers at most the last 200 failed calls', async () => {
+    const many = Array.from({ length: 20 }, (_, i) => failed(i + 1));
+    let stored: Record<string, unknown> | undefined;
+    for (let round = 0; round < 12; round++) {
+      const attention = many.map((c) => ({ ...c, id: c.id + round * 20 }));
+      stored = (await check(queue({ failedLast24h: 20, attention }), stored))
+        .stored;
+    }
+
+    expect(((stored?.['failed'] ?? []) as number[]).length).toBeLessThanOrEqual(
+      200,
+    );
+  });
+});

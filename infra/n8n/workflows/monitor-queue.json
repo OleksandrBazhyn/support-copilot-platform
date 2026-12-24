@@ -1,0 +1,135 @@
+{
+  "name": "Моніторинг черги → Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3001",
+      "name": "Кожні 10 хв"
+    },
+    {
+      "parameters": {
+        "url": "http://call-journal:3000/api/queue",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3002",
+      "name": "Стан черги",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account CallJournal"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// one bot may serve several projects: the id of the project opens every message\nconst SERVICE = 'support-copilot';\n// a call that waits longer than this, ready to be taken, means the queue stands\nconst WAIT_ALERT_MIN = 30;\n// the last state lives in the static data: a message goes out on a change only\nconst data = $getWorkflowStaticData('global');\nconst last = data.queue ?? { failed: [], stale: false, waiting: false, key: false };\nconst next = {\n  failed: last.failed ?? [],\n  stale: !!last.stale,\n  waiting: !!last.waiting,\n  key: !!last.key,\n};\nconst texts = [];\nconst time = new Date().toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });\nconst say = (text) => texts.push({ json: { text: '[' + SERVICE + '] ' + text + ' (' + time + ')' } });\n// a long number could be a phone: the reasons are the queue's own safe texts, masked all the same\nconst safe = (text) => String(text).replace(/\\d{9,}/g, '…');\n\nconst answer = $input.first().json;\nconst body = answer.body && typeof answer.body === 'object' ? answer.body : {};\n\nif (answer.statusCode === 401) {\n  // the key is wrong: the queue cannot be watched until it is fixed\n  if (!next.key) say('Моніторинг черги: ключ API відхилено, перевірте підключення «Header Auth account CallJournal»');\n  next.key = true;\n} else if (answer.statusCode === 200 && body.waiting && Array.isArray(body.attention)) {\n  if (next.key) say('Моніторинг черги: ключ API знову приймається');\n  next.key = false;\n\n  // calls that failed and were not reported yet, all in one message\n  const fresh = body.attention.filter((call) => call.status === 'FAILED' && !next.failed.includes(call.id));\n  if (fresh.length) {\n    const list = fresh.map((call) => 'id ' + call.id + (call.detail ? ' — ' + safe(call.detail) : '')).join('; ');\n    say('Дзвінок завершився помилкою: ' + list + '. Шлях: GET /api/calls/<id>/events');\n    next.failed = [...next.failed, ...fresh.map((call) => call.id)].slice(-200);\n  }\n\n  const stale = body.stale > 0;\n  if (stale && !next.stale) say('Черга: ' + body.stale + ' дзвінків зависли в обробці понад 10 хв');\n  if (!stale && next.stale) say('Черга: завислих дзвінків немає');\n  next.stale = stale;\n\n  const waitedMin = body.waiting.oldestDueAt\n    ? Math.floor((Date.now() - new Date(body.waiting.oldestDueAt).getTime()) / 60000)\n    : 0;\n  const stands = body.waiting.due > 0 && waitedMin > WAIT_ALERT_MIN;\n  if (stands && !next.waiting) {\n    say('Черга стоїть: ' + body.waiting.due + ' дзвінків чекають, найстаріший ' + waitedMin + ' хв');\n  }\n  if (!stands && next.waiting) say('Черга: дзвінки знову беруться в роботу');\n  next.waiting = stands;\n}\n// no answer at all or any other status: monitor-health tells about a service that is down, and\n// what was known stays as it was\ndata.queue = next;\nreturn texts;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3003",
+      "name": "Зміни стану"
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_WITH_CHAT_ID",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "8c4e1a63-5d2f-4b98-b7e1-6f3a9d2c3004",
+      "name": "Сповістити в Telegram",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Кожні 10 хв": {
+      "main": [
+        [
+          {
+            "node": "Стан черги",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Стан черги": {
+      "main": [
+        [
+          {
+            "node": "Зміни стану",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Зміни стану": {
+      "main": [
+        [
+          {
+            "node": "Сповістити в Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "saveDataSuccessExecution": "none"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
