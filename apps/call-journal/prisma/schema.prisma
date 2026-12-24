@@ -63,10 +63,31 @@ model Call {
   ticket   Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
 
   transcript CallTranscript?
+  events     CallEvent[]
 
   @@index([procStatus, nextAttemptAt])
   @@index([ticketId])
   @@map("calls")
+}
+
+// D-86: one row per change of a call's state, written in the same transaction
+// as the change. No phone, no text, no link: only ids, statuses and the safe
+// reason the queue already keeps in `calls.error`.
+model CallEvent {
+  id         Int         @id @default(autoincrement())
+  callId     Int         @map("call_id")
+  call       Call        @relation(fields: [callId], references: [id], onDelete: Cascade)
+  at         DateTime    @default(now())
+  // null: the call was just received
+  fromStatus ProcStatus? @map("from_status")
+  toStatus   ProcStatus  @map("to_status")
+  // attempts used after the change
+  attempt    Int
+  detail     String?
+
+  @@index([callId, at])
+  @@index([at])
+  @@map("call_events")
 }
 
 model CallTranscript {

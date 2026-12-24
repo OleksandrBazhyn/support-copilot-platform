@@ -1,12 +1,21 @@
 # keeps the existing volumes (support-copilot_*) regardless of the folder name
 name: support-copilot
 
+# D-86: the logs of every container go to files on this machine (json-file),
+# capped: at most 5 files of 10 MB per container, the oldest is dropped
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '5'
+
 services:
   call-journal:
     build:
       context: ..
       dockerfile: apps/call-journal/Dockerfile
     restart: unless-stopped
+    logging: *logging
     init: true
     # about 75 MiB when idle; the limit makes a leak restart this container
     # instead of starving the machine
@@ -43,6 +52,7 @@ services:
       context: ..
       dockerfile: apps/uspacy-gateway/Dockerfile
     restart: unless-stopped
+    logging: *logging
     init: true
     mem_limit: 256m
     # a transcription can take 12 minutes (D-5): `docker stop` lets one finish
@@ -71,6 +81,7 @@ services:
   whisper:
     build: ../apps/call-journal/whisper
     restart: unless-stopped
+    logging: *logging
     init: true
     environment:
       WHISPER_MODEL: large-v3-turbo
@@ -87,6 +98,7 @@ services:
   cloudflared:
     image: docker.io/cloudflare/cloudflared:latest
     restart: unless-stopped
+    logging: *logging
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
@@ -96,6 +108,7 @@ services:
   n8n:
     image: docker.io/n8nio/n8n:3.6.8
     restart: unless-stopped
+    logging: *logging
     init: true
     environment:
       GENERIC_TIMEZONE: Europe/Kyiv
