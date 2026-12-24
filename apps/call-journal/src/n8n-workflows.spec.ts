@@ -919,3 +919,121 @@ describe('monitor-queue.json', () => {
     );
   });
 });
+
+// D-88: the owner gives the id of a ticket and gets the text for an AI
+describe('ticket-context.json', () => {
+  const FILE = 'ticket-context.json';
+  const nodeOf = async (name: string) =>
+    (await load(FILE)).nodes.find((n) => n.name === name);
+  const run = async (name: string, input: unknown) =>
+    runInNewContext(
+      `(function () {\n${(await nodeOf(name))?.parameters['jsCode'] as string}\n})()`,
+      { $input: { first: () => ({ json: input }) } },
+    ) as Array<{ json: Record<string, unknown> }>;
+
+  it('is a webhook that answers through the last node, and reads the ticket from call-journal with the key', async () => {
+    const workflow = await load(FILE);
+
+    const hook = await nodeOf('Запит з id');
+    expect(hook?.type).toBe('n8n-nodes-base.webhook');
+    expect(hook?.parameters).toMatchObject({
+      httpMethod: 'GET',
+      path: 'ticket-context',
+      responseMode: 'responseNode',
+    });
+    const http = await nodeOf('Звернення з дзвінками');
+    expect(http?.parameters['genericAuthType']).toBe('httpHeaderAuth');
+    expect(http?.credentials).toEqual({
+      httpHeaderAuth: { name: 'Header Auth account CallJournal' },
+    });
+    expect(http?.parameters['options']).toEqual({
+      response: {
+        response: {
+          fullResponse: true,
+          neverError: true,
+          responseFormat: 'text',
+        },
+      },
+      timeout: 30000,
+    });
+    expect((await nodeOf('Віддати текст'))?.type).toBe(
+      'n8n-nodes-base.respondToWebhook',
+    );
+    // a transcript must not stay in the execution history of n8n
+    expect(workflow.settings?.['saveDataSuccessExecution']).toBe('none');
+    expect(workflow.settings?.['saveDataErrorExecution']).toBe('none');
+  });
+
+  it('asks for the text with the phone hidden, and for the whole phone only on request', async () => {
+    const [masked] = await run('Перевірка id', { query: { id: '12' } });
+    expect(masked!.json).toEqual({
+      valid: true,
+      url: 'http://call-journal:3000/api/tickets/12/context?format=markdown&phone=masked',
+    });
+
+    const [full] = await run('Перевірка id', {
+      query: { id: '12', phone: 'full' },
+    });
+    expect(full!.json['url']).toMatch(/&phone=full$/);
+
+    const [other] = await run('Перевірка id', {
+      query: { id: '12', phone: 'anything' },
+    });
+    expect(other!.json['url']).toMatch(/&phone=masked$/);
+  });
+
+  it.each([
+    undefined,
+    '',
+    'abc',
+    '0',
+    '01',
+    '1e3',
+    '1.5',
+    '12/../x',
+    '12?x=1',
+    '12345678901',
+  ])('takes %j for no id and builds no address', async (id) => {
+    const [out] = await run('Перевірка id', { query: { id } });
+
+    expect(out!.json['valid']).toBe(false);
+    expect(out!.json).not.toHaveProperty('url');
+    expect(out!.json['text']).toMatch(/\?id=12/);
+  });
+
+  it('gives the text as it is, and says plainly why there is none', async () => {
+    const answer = async (json: Record<string, unknown>) =>
+      (await run('Відповідь', json))[0]!.json;
+
+    expect(await answer({ statusCode: 200, body: '# Звернення №1' })).toEqual({
+      text: '# Звернення №1',
+      code: 200,
+    });
+    expect(await answer({ valid: false, text: 'Вкажіть id' })).toEqual({
+      text: 'Вкажіть id',
+      code: 400,
+    });
+    expect(
+      await answer({ statusCode: 404, body: '{"error":"not found"}' }),
+    ).toEqual({
+      text: 'Звернення не знайдено',
+      code: 404,
+    });
+    expect((await answer({ statusCode: 401 }))['text']).toMatch(
+      /Header Auth account CallJournal/,
+    );
+    expect(await answer({ statusCode: 503, body: 'x' })).toMatchObject({
+      code: 502,
+    });
+    expect(await answer({ error: 'down' })).toMatchObject({ code: 502 });
+  });
+
+  it('never repeats a body it does not know', async () => {
+    const [out] = await run('Відповідь', {
+      statusCode: 500,
+      body: 'secret 380000000001',
+    });
+
+    expect(JSON.stringify(out!.json)).not.toContain('380000000001');
+  });
+});

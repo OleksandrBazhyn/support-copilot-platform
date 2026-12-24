@@ -233,6 +233,16 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
 
 Шлях кожного дзвінка (отримано → транскрибується → … → готово, спроби, причина збою) пишеться в таблицю `call_events` у тій самій транзакції, що й зміна стану; події старші за `EVENTS_KEEP_DAYS` (90) стираються щоночі. Читання — через API (нижче, `X-API-Key`).
 
+### GET /api/tickets/:id/context
+
+Звернення з усіма його дзвінками, підсумками й транскрипціями (D-88): щоб передати ШІ, коли не знаєте, як розв'язати задачу. Ключ `X-API-Key` той самий.
+
+- `GET /api/tickets/:id/context`: JSON `{ ticket, calls }`; `calls` за часом, від раннього. У кожному дзвінку `summary`, `transcript`, `durationSec`, `direction`, `status`.
+- Телефон приховано (`…0001`), як і довгі числа в підсумках і транскрипціях. `?phone=full` повертає як є.
+- `?format=markdown` дає один текст для вставки в чат (`Content-Type: text/markdown`).
+- Не віддається ніколи: посилання на запис, `raw_payload`, внутрішній номер оператора. Невідомий параметр: `400 { error: 'invalid query', fields }`; немає звернення: `404 { error: 'not found' }`.
+- Приклад: `curl -s -H "X-API-Key: $N8N_API_KEY" "http://127.0.0.1:3000/api/tickets/12/context?format=markdown"`.
+
 ### GET /api/calls/:id/events, GET /api/queue
 
 Виконання (D-86), з ключем `X-API-Key`, без телефонів, посилань на записи й тексту розмов.
