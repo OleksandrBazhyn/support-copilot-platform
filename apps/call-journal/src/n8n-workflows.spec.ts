@@ -40,7 +40,8 @@ describe('n8n workflows in git (D-14)', async () => {
     it('has no pinned data, instance id or credential id', async () => {
       const workflow = await load(file);
       expect(workflow.pinData ?? {}).toEqual({});
-      expect(workflow.meta).not.toHaveProperty('instanceId');
+      // a workflow without `meta` has no instance id either
+      expect(workflow.meta ?? {}).not.toHaveProperty('instanceId');
       for (const node of workflow.nodes) {
         for (const credential of Object.values(node.credentials ?? {})) {
           expect(credential).not.toHaveProperty('id');

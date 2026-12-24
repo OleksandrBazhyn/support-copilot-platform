@@ -78,3 +78,6 @@ generated/prisma/
 *.wav
 *.ogg
 *.m4a
+
+# n8n: the real links, chat and names that must not go to git (D-87)
+infra/n8n/local.json
