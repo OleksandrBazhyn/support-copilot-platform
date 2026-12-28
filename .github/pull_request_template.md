@@ -1,36 +1,36 @@
-## Підзадача
+## Summary
 
-<!-- ID і назва з docs/plan.md, напр. TEL-4.1 `LlmProvider` і реалізація OpenAI. Залежить від: PR #… або «—». -->
+<!-- Subtask ID and title, e.g. `LlmProvider` and the OpenAI implementation. Depends on: PR #… or "none". -->
 
-## Що зроблено і чому
+## What changed and why
 
-<!-- 3–7 пунктів. Кожне твердження має джерело: D-x, FR-x або файл:рядок. -->
+<!-- 3-7 points. Every claim has a source: D-x, FR-x or file:line. -->
 
-## Критерії «Готово» з плану
+## Definition of done / acceptance
 
-<!-- Кожен пункт із «Готово:» підзадачі → де він виконаний (тест чи файл:рядок). -->
+<!-- Each "Done" criterion of the subtask -> where it is met (a test or file:line). -->
 - [ ] …
 
-## Рішення, ухвалені під час роботи
+## Decisions made while working
 
-<!-- Вибір, якого не було в плані чи рішеннях: варіанти, що обрано, чому. Новий запис у decisions.md ухвалюється merge-ем цього PR. «—», якщо немає. -->
+<!-- Choices that were not in the plan or the decision log: the options, what was chosen, why. A new decision-log entry is accepted by merging this PR. "none" if there are none. -->
 
-## Перевірено
+## How it was checked
 
-<!-- Команди з останніми рядками виводу. -->
+<!-- Commands with the last lines of output. Add `npm run n8n:check` for n8n changes. -->
 - `npm run lint`
 - `npm test`
 - `npm run test:e2e`
 - `npm run build`
 
-## Рев'ю
+## Review notes
 
-<!-- Що знайшов reviewer і що з цим зроблено; що свідомо лишилось. -->
+<!-- What the reviewer found and what was done about it; what was deliberately left. -->
 
-## Для розуміння
+## Questions for the reviewer
 
-<!-- 1–2 питання до Олександра про ключове в цій зміні і де шукати відповідь. -->
+<!-- 1-2 questions that check understanding of the key part of this change, and where to find the answer. -->
 
-## Поза цим PR
+## Out of scope
 
-<!-- Що помічено, але не чіпалось. -->
+<!-- What was noticed but not touched. -->
