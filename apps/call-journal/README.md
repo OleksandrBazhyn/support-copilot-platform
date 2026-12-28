@@ -1,325 +1,401 @@
 # call-journal
 
-Журнал дзвінків техпідтримки. UniTalk надсилає вебхук `CALL_END`, застосунок
-зберігає дзвінок у SQLite, а воркер у фоні розшифровує запис: через шлюз до Uspacy
-(`apps/uspacy-gateway`), а коли той недоступний, через запасний Whisper (D-12).
+A call journal for technical support. UniTalk sends a `CALL_END` webhook, the
+application stores the call in SQLite, and a background worker transcribes the
+recording: through the Uspacy gateway (`apps/uspacy-gateway`), or, when the
+gateway is unavailable, through a fallback Whisper service (D-12).
 
-- вимоги: [docs/requirements.md](docs/requirements.md)
-- що є в коді (може відставати): [docs/project.md](docs/project.md)
-- ухвалені рішення: [../../docs/decisions.md](../../docs/decisions.md)
-- план: [../../docs/plan.md](../../docs/plan.md)
+- decisions: D-x ids refer to the decision log
 
-Усі команди нижче виконуються **з кореня репозиторію**.
+All commands below are run **from the repository root**.
 
-## Налаштування
+## Setup
 
 ```bash
 cp apps/call-journal/.env.example apps/call-journal/.env
 ```
 
-Заповніть `.env`: усі змінні описані коментарями в
-[.env.example](.env.example). Для обробки дзвінків потрібен ключ шлюзу
-(`USPACY_GATEWAY_KEY`): шлюз налаштовується в
-[../uspacy-gateway/README.md](../uspacy-gateway/README.md). Для нотаток потрібні
-`OPENAI_API_KEY` і `OPENAI_MODEL`. Для n8n потрібен `N8N_API_KEY` (≥ 32 символи,
-`openssl rand -hex 32`): його n8n шле в заголовку `X-API-Key`. Файл `.env` і папка `data/` не потрапляють у git.
+Fill in `.env`: every variable is described in comments in
+[.env.example](.env.example). Call processing needs a gateway key
+(`USPACY_GATEWAY_KEY`): the gateway itself is set up as described in
+[../uspacy-gateway/README.md](../uspacy-gateway/README.md). Notes need
+`OPENAI_API_KEY` and `OPENAI_MODEL`. n8n needs `N8N_API_KEY` (at least 32
+characters, `openssl rand -hex 32`): n8n sends it in the `X-API-Key` header. The
+`.env` file and the `data/` folder are not committed to git.
 
-## Щоденний запуск (без Whisper)
+## Daily start (without Whisper)
 
 ```bash
 npm run compose -- up -d --build call-journal cloudflared uspacy-gateway
 ```
 
-Піднімаються лише ці три сервіси: `whisper` і `n8n` у списку немає, тож
-не стартують. Міграції застосовуються самі при старті контейнера; якщо є що
-застосовувати, спершу робиться копія БД у `backups/` поруч із нею.
+Only these three services are started: `whisper` and `n8n` are not in the list,
+so they do not start. Migrations are applied automatically when the container
+starts; if there is anything to apply, a copy of the database is first made in
+`backups/` next to it.
 
-Перевірка:
+Check:
 
 ```bash
 curl http://127.0.0.1:3000/health
 # {"status":"ok","db":"up","whisper":"disabled"}
 ```
 
-Журнал: `npm run compose -- logs -f call-journal`.
+Log: `npm run compose -- logs -f call-journal`.
 
-## Із запасним Whisper
+## With the fallback Whisper
 
-Whisper розшифровує, **лише** коли шлюз або Uspacy недоступні. Відхилений
-ключ шлюзу, помилка входу шлюзу в Uspacy або зламаний формат відповіді не
-перемикають: дзвінок чекає.
-Тому за замовчуванням Whisper вимкнений, а сервіс не запускається.
+Whisper transcribes **only** when the gateway or Uspacy is unavailable. A
+rejected gateway key, a gateway login failure in Uspacy, or a broken response
+format do not switch to it: the call waits.
+That is why Whisper is disabled by default and the service is not started.
 
-1. У `.env` задайте `WHISPER_URL=http://whisper:8000`.
-2. Запустіть сервіс (перший старт завантажує модель, це довго):
+1. Set `WHISPER_URL=http://whisper:8000` in `.env`.
+2. Start the service (the first start downloads the model, which takes a while):
    ```bash
    npm run compose -- up -d --build whisper
    ```
-3. Перестворіть `call-journal`, щоб він прочитав нову змінну:
+3. Recreate `call-journal` so that it reads the new variable:
    ```bash
    npm run compose -- up -d --force-recreate call-journal
    ```
-4. У `/health` має бути `"whisper":"up"`.
+4. `/health` must show `"whisper":"up"`.
 
-Вимкнути: приберіть `WHISPER_URL` з `.env`, перестворіть `call-journal` і
-зупиніть сервіс (`npm run compose -- stop whisper`). Whisper займає до 3 ГБ
-пам'яті й 2 ядра (див. `infra/docker-compose.yaml`).
+To disable: remove `WHISPER_URL` from `.env`, recreate `call-journal` and stop
+the service (`npm run compose -- stop whisper`). Whisper takes up to 3 GB of
+memory and 2 cores (see `infra/docker-compose.yaml`).
 
-## Звірка моделей (TEL-4.3)
+## Model comparison
 
-Скрипт проганяє збережені транскрипти через кілька моделей OpenAI й друкує
-відповіді в термінал, щоб вибрати модель для D-16. Він читає `DB_PATH` і
-`OPENAI_API_KEY` зі змінних середовища (у контейнері їх задає `.env`, тому запускайте
-за командою нижче; на хості `.env` не завантажується), а БД відкриває **лише для читання**: записати в неї
-він не може. Промпт і запит ті самі, що в застосунку (`llm.prompt.ts`,
-`OpenAiLlmProvider`); моделі опитуються послідовно.
+The script runs stored transcripts through several OpenAI models and prints the
+answers to the terminal, so that a model can be chosen for D-16. It reads
+`DB_PATH` and `OPENAI_API_KEY` from environment variables (inside the container
+they are set by `.env`, so run it with the command below; `.env` is not loaded
+on the host), and opens the database **read-only**: it cannot write to it. The
+prompt and the request are the same as in the application (`llm.prompt.ts`,
+`OpenAiLlmProvider`); the models are queried one after another.
 
 ```bash
 npm run compose -- exec call-journal node dist/scripts/compare-models-cli.js --models model-a,model-b --limit 20
 ```
 
-Параметри:
+Options:
 
-- `--models a,b` — назви моделей через кому (обов'язково);
-- `--limit N` — скільки дзвінків узяти (за замовчуванням 20): перші `N` дзвінків
-  із транскрипцією за зростанням `id`;
-- `--ids 5,9,12` — замість `--limit` узяти саме ці дзвінки (внутрішні `id` з
-  таблиці `calls`); `--limit` тоді ігнорується, а `id`, яких немає в БД,
-  мовчки пропускаються: це видно з меншого `calls: N` у першому рядку виводу.
+- `--models a,b` — model names separated by commas (required);
+- `--limit N` — how many calls to take (default 20): the first `N` calls that
+  have a transcript, in ascending `id` order;
+- `--ids 5,9,12` — take exactly these calls instead of `--limit` (internal `id`
+  values from the `calls` table); `--limit` is then ignored, and an `id` that is
+  not in the database is silently skipped: you can see this from a smaller
+  `calls: N` in the first line of the output.
 
-Як відібрати вибірку: зазвичай достатньо `--limit 20`, але серед дзвінків мають
-бути й короткі та беззмістовні (автовідповідач, обрив на привітанні). Знайдіть
-їхні `id` (наприклад, у `npm run studio -w call-journal` на копії БД) і додайте
-їх до `--ids`. Дзвінок із порожнім транскриптом скрипт пропускає без запиту
-(D-23), але він займає місце в `--limit`, і `calls: N` у першому рядку виводу
-рахує його: для вибірки з 15–20 дзвінків беріть `--limit` із запасом.
+How to choose a sample: `--limit 20` is usually enough, but the calls should
+include short and meaningless ones (an answering machine, a hang-up at the
+greeting). Find their `id` values (for example in `npm run studio -w
+call-journal` on a copy of the database) and add them to `--ids`. A call with an
+empty transcript is skipped by the script without a request (D-23), but it takes
+a place in `--limit`, and `calls: N` in the first line of the output counts it:
+for a sample of 15-20 calls, take `--limit` with some margin.
 
-Що саме порівнюється. Статус, тип і продукти належать **усьому зверненню**
-(статус останнього дзвінка, продукти накопичені), а скрипт аналізує один
-транскрипт без кандидатів. Тому для звернення з кількома дзвінками ці три поля
-не порівнюються: у рядку `stored:` стоїть позначка `shared ticket (N calls):
-status, type, products not compared`, у `changed:` лишається лише `has_content`,
-а в підсумку є рядок `not compared (shared ticket): N calls`. Розподіл нових
-статусів і типів ведеться для всіх дзвінків зі змістом. Якщо нова відповідь без
-змісту (`has_content=false`), показано `status=none, type=none, products=[]`,
-порівнюється лише `has_content`, а в розподіли дзвінок не потрапляє. Збережений
-`has_content = null` означає «ще не оброблено» (друкується `not processed`):
-таку різницю зміною `has_content` не вважають. Відсутній тип у розподілі типів
-позначено `(none)`.
+What exactly is compared. Status, type and products belong to the **whole
+ticket** (the status of the last call, accumulated products), while the script
+analyzes one transcript without candidates. So for a ticket with several calls
+these three fields are not compared: the `stored:` line carries the mark `shared
+ticket (N calls): status, type, products not compared`, `changed:` keeps only
+`has_content`, and the summary has a line `not compared (shared ticket): N
+calls`. The distribution of new statuses and types is kept for all calls with
+content. If the new answer has no content (`has_content=false`), it shows
+`status=none, type=none, products=[]`, only `has_content` is compared, and the
+call does not enter the distributions. A stored `has_content = null` means "not
+processed yet" (printed as `not processed`): such a difference is not counted as
+a `has_content` change. A missing type in the type distribution is shown as
+`(none)`.
 
-Для кожного дзвінка скрипт друкує `id` (і `id` звернення, якщо воно є):
+For every call the script prints the `id` (and the ticket `id`, if there is
+one):
 
 ```text
 === call 5 ticket 3 ===
 ```
 
-далі транскрипт і від кожної моделі `has_content`, `is_technical`, `call_summary`, час відповіді; помилка однієї
-моделі (наприклад, HTTP 400, якщо вона не приймає `reasoning.effort` чи
-`verbosity`, D-53) не зупиняє решту. Наприкінці — зведення: успіхи, помилки,
-середній час. Ціни й токени скрипт не рахує: ціни звіряються вручну на сторінці
-тарифів у день вибору.
+then the transcript and, for each model, `has_content`, `is_technical`,
+`call_summary` and the response time; an error of one model (for example HTTP
+400 if it does not accept `reasoning.effort` or `verbosity`, D-53) does not stop
+the rest. At the end there is a summary: successes, errors, average time. The
+script does not count prices or tokens: prices are checked by hand on the
+pricing page on the day of the choice.
 
-**Вивід містить транскрипти.** Читайте його лише в своєму терміналі: не
-копіюйте в git, чати, issue чи PR і не перенаправляйте у файл. Олександр
-оцінює нотатку, `is_technical` і `has_content`, підправляє промпт у
-`src/processing/llm.prompt.ts` і записує вибір у D-16.
+**The output contains transcripts.** Read it only in your own terminal: do not
+copy it into git, chats, issues or PRs, and do not redirect it to a file. The
+maintainer evaluates the note, `is_technical` and `has_content`, adjusts the
+prompt in `src/processing/llm.prompt.ts` and records the choice in D-16.
 
-## Повторна перевірка аналізу на збережених дзвінках (TEL-5.6)
+## Re-checking the analysis on stored calls
 
-Скрипт проганяє збережені транскрипти через поточний промпт (`analyzeCall`) і
-порівнює результат зі збереженим зверненням дзвінка: `has_content`, статус, тип
-і продукти (порядок продуктів не важливий). БД відкривається **лише для
-читання**, звернення не змінюються й не видаляються. `DB_PATH`,
-`OPENAI_API_KEY` і модель (`--model` або `OPENAI_MODEL`) беруться зі змінних
-середовища; запити йдуть послідовно, помилка одного дзвінка не зупиняє решту.
+The script runs stored transcripts through the current prompt (`analyzeCall`) and
+compares the result with the ticket stored for the call: `has_content`, status,
+type and products (product order does not matter). The database is opened
+**read-only**, tickets are neither changed nor deleted. `DB_PATH`,
+`OPENAI_API_KEY` and the model (`--model` or `OPENAI_MODEL`) are taken from
+environment variables; requests go one after another, and an error in one call
+does not stop the rest.
 
 ```bash
 npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --limit 20
 ```
 
-Параметри:
+Options:
 
-- `--limit N` — скільки дзвінків узяти (за замовчуванням 20): перші `N` за
-  зростанням `id`; з `--ids` не перевіряється й не береться до уваги;
-- `--ids 5,9,12` — замість `--limit` узяти саме ці дзвінки (`id` з таблиці
-  `calls`); `id` без транскрипту чи невідомі скрипт називає рядком
-  `no transcript for ids: 9, 12`;
-- `--model X` — модель замість `OPENAI_MODEL`;
-- `--runs N` — скільки разів проганяти кожен дзвінок (1-5, за замовчуванням 1).
-  Для `N > 1` у виводі кожного дзвінка є рядок `runs: N, stable` або
-  `runs: N, differs: status, type` із переліком варіантів
-  (`variants: status: DONE|IN_PROGRESS`); порівнюються `has_content`, статус,
-  тип, продукти й `is_technical`. Вердикт дають лише ≥ 2 успішні прогони: якщо
-  вдалися не всі, рядок має вигляд `runs: 2 of 3 ok, stable`, а за 0 чи 1
-  успішного прогону — `runs: K of N ok, not enough to compare` (такий дзвінок
-  не входить до `unstable calls: K` у підсумку). Нові значення, гістограми й
-  `changed` — за першим успішним прогоном. Прогони йдуть послідовно; помилка
-  прогону друкується як `run k/N error: …`, рахується помилкою й не зупиняє
-  решту; у підсумку лічильники підписано `runs ok`, `errors`. **Вартість:
-  запитів = дзвінків × N.**
-- `--text` — додатково друкувати транскрипт, `call_summary` і `ticket_summary`
-  нового результату.
+- `--limit N` — how many calls to take (default 20): the first `N` in ascending
+  `id` order; with `--ids` it is not validated and not taken into account;
+- `--ids 5,9,12` — take exactly these calls instead of `--limit` (`id` values
+  from the `calls` table); an `id` with no transcript, or an unknown one, is
+  named by the script in a line `no transcript for ids: 9, 12`;
+- `--model X` — a model instead of `OPENAI_MODEL`;
+- `--runs N` — how many times to run each call (1-5, default 1). For `N > 1` the
+  output of each call has a line `runs: N, stable` or `runs: N, differs: status,
+  type` with a list of variants (`variants: status: DONE|IN_PROGRESS`);
+  `has_content`, status, type, products and `is_technical` are compared. A
+  verdict needs at least 2 successful runs: if not all succeeded, the line looks
+  like `runs: 2 of 3 ok, stable`, and with 0 or 1 successful runs it is `runs: K
+  of N ok, not enough to compare` (such a call is not counted in `unstable
+  calls: K` in the summary). New values, histograms and `changed` come from the
+  first successful run. Runs go one after another; a run error is printed as
+  `run k/N error: …`, counted as an error and does not stop the rest; in the
+  summary the counters are labelled `runs ok`, `errors`. **Cost: requests =
+  calls x N.**
+- `--text` — additionally print the transcript, `call_summary` and
+  `ticket_summary` of the new result.
 
-Обмеження: кандидатів немає (`candidates: []`), тож **склеювання з наявними
-зверненнями скрипт не перевіряє**; ні відкритих, ні закритих (D-60) він не
-подає; це видно з другого рядка виводу. Компаній теж немає (`companies: []`,
-шлюз не викликається), тож `company_index` скрипт не перевіряє (D-62). Це платні
-запити до OpenAI: їх стільки, скільки дзвінків із непорожнім транскриптом
-(порожній пропускається без запиту, D-23).
+Limitations: there are no candidates (`candidates: []`), so the script **does not
+check merging with existing tickets**; it passes neither open nor closed ones
+(D-60); this is visible from the second line of the output. There are no
+companies either (`companies: []`, the gateway is not called), so the script does
+not check `company_index` (D-62). These are paid OpenAI requests: as many as
+there are calls with a non-empty transcript (an empty one is skipped without a
+request, D-23).
 
-Для кожного дзвінка скрипт друкує `id`, збережене й нове значення полів,
-позначку `changed: …` і час відповіді; наприкінці — кількість успіхів, помилок і
-пропусків, розподіл нових статусів і типів, скільки змінилося за кожним полем,
-середній час. Без `--text` вивід безпечний: у ньому лише `id` дзвінків і
-значення довідників, без розмов, телефонів, посилань і суті звернень. **Зі
-`--text` вивід містить тексти розмов**: читайте його лише в терміналі, не
-копіюйте в git, чати, issue чи PR.
+For every call the script prints the `id`, the stored and the new value of the
+fields, the mark `changed: …` and the response time; at the end, the number of
+successes, errors and skips, the distribution of new statuses and types, how many
+changed per field, and the average time. Without `--text` the output is safe: it
+contains only call `id` values and dictionary values, without conversations,
+phones, links or the substance of tickets. **With `--text` the output contains
+conversation texts**: read it only in the terminal, do not copy it into git,
+chats, issues or PRs.
 
-## Фінальний прогін: скинути звернення й перерахувати дзвінки (TEL-5.6)
+## Final run: reset tickets and recompute calls
 
-Після злиття всіх PR звернення створюються заново з усіх дзвінків за їхніми
-транскрипціями. Скрипт `reset-tickets-cli` **змінює БД**, тож його запускає
-власник сам. Без `--apply` він лише друкує кількості й БД не змінює (відкрита
-лише для читання). Вивід без текстів, телефонів і посилань: самі числа.
+After all PRs are merged, tickets are created anew from all calls using their
+transcripts. The `reset-tickets-cli` script **changes the database**, so the
+operator runs it personally. Without `--apply` it only prints counts and does not
+change the database (opened read-only). The output has no texts, phones or
+links: only numbers.
 
-Порядок:
+Procedure:
 
-1. Зупинити застосунок (він обробляє чергу й перезаписав би результат):
+1. Stop the application (it processes the queue and would overwrite the result):
    `npm run compose -- stop call-journal`
-2. Dry run: звернень (усього й за статусами), записів `ticket_products`,
-   дзвінків за `proc_status`, скільки дзвінків буде повернуто в `transcribed`
-   і скільки `done` пропущено (немає транскрипції):
+2. Dry run: tickets (total and by status), `ticket_products` records, calls by
+   `proc_status`, how many calls will be returned to `transcribed` and how many
+   `done` ones are skipped (no transcription):
    `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js`
-3. Застосувати:
+3. Apply:
    `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js --apply`
 
-   Лише для одного номера (12 цифр; інакше код виходу 1 без жодних дій)
-   додайте `--phone`; без нього скидається **все**. Це стосується і dry run, і
-   `--apply`: рахуються й змінюються звернення та дзвінки лише цього номера,
-   захист від `summarizing`/`transcribing` теж лише за його дзвінками, номер у
-   виводі не друкується (лише `phone: filtered`):
+   For a single number only (12 digits; otherwise exit code 1 with no action
+   taken) add `--phone`; without it **everything** is reset. This applies to both
+   the dry run and `--apply`: only the tickets and calls of this number are
+   counted and changed, the protection against `summarizing`/`transcribing` also
+   looks only at its calls, and the number is not printed in the output (only
+   `phone: filtered`):
    `npm run compose -- run --rm call-journal node dist/scripts/reset-tickets-cli.js --phone 380000000001 --apply`
-4. Запустити застосунок: `npm run compose -- up -d call-journal`
-5. Стежити: `curl http://127.0.0.1:3000/health` і логи
-   (`npm run compose -- logs -f call-journal`); звернення з'являтимуться,
-   коли черга обробить повернуті дзвінки (спершу `transcribed`, D-22).
+4. Start the application: `npm run compose -- up -d call-journal`
+5. Watch: `curl http://127.0.0.1:3000/health` and the log
+   (`npm run compose -- logs -f call-journal`); tickets will appear as the queue
+   processes the returned calls (first `transcribed`, D-22).
 
-`run --rm` бере ті самі `DB_PATH` і том БД, що й сервіс, тож змінює ту саму
-базу; міграції при цьому не запускаються (це робить лише стартова команда
-контейнера).
+`run --rm` uses the same `DB_PATH` and database volume as the service, so it
+changes the same database; migrations are not run (only the container's start
+command does that).
 
-Що робить `--apply`: спершу копія БД у `backups/` поруч (`pre-reset-….sqlite`,
-шлях друкується; якщо копія не вдалась, нічого не змінюється, D-29), далі в одній
-транзакції видаляє `ticket_products` і `tickets`, обнуляє `calls.ticket_id` і
-повертає в `transcribed` усі `done`-дзвінки, що мають транскрипцію (разом із
-дзвінками без змісту): очищує `call_summary`, `is_technical`, `has_content`,
-`processed_at`, `error`, `next_attempt_at`, `processing_started_at`, `attempts = 0`.
-Не чіпає `skipped`, `failed`, `pending`, `transcribed` і дзвінки без
-транскрипції. Якщо є дзвінки в `summarizing` чи `transcribing`, `--apply`
-відмовляє (код виходу 1) і нічого не змінює.
+What `--apply` does: first a copy of the database in `backups/` next to it
+(`pre-reset-….sqlite`, the path is printed; if the copy fails, nothing is
+changed, D-29), then in one transaction it deletes `ticket_products` and
+`tickets`, clears `calls.ticket_id` and returns to `transcribed` all `done` calls
+that have a transcript (including calls without content): it clears
+`call_summary`, `is_technical`, `has_content`, `processed_at`, `error`,
+`next_attempt_at`, `processing_started_at`, `attempts = 0`. It does not touch
+`skipped`, `failed`, `pending`, `transcribed` or calls without a transcript. If
+there are calls in `summarizing` or `transcribing`, `--apply` refuses (exit code
+1) and changes nothing.
 
-**Транскрипти, довідники й копії зберігаються.** Відкат: зупинити застосунок і
-підмінити файл БД копією з `backups/`.
+**Transcripts, dictionaries and copies are kept.** Rollback: stop the application
+and replace the database file with a copy from `backups/`.
 
-**Вартість:** запитів до OpenAI стільки, скільки дзвінків повернуто (їх число
-друкує dry run); транскрибування не повторюється, тож на крок
-транскрипції шлюз Uspacy запитів не отримує. Якщо після злиття застосунок
-звертається до Uspacy на кроці LLM (компанії й ЄДРПОУ, D-62), то це по одному
-запиту на повернутий дзвінок.
+**Cost:** as many OpenAI requests as calls were returned (the dry run prints the
+number); transcription is not repeated, so the Uspacy gateway gets no requests
+for the transcription step. If after the merge the application calls Uspacy at
+the LLM step (companies and EDRPOU codes, D-62), that is one request per returned
+call.
 
-## Логи й журнал подій (D-86)
+## Logs and event journal (D-86)
 
-Логи кожного контейнера лежать на диску (`json-file`) і ротуються Docker-ом: до 5 файлів по 10 МБ. Дивитись: `npm run compose -- logs -f call-journal` (також `uspacy-gateway`, `n8n`). У логах немає телефонів і текстів розмов.
+The logs of each container are kept on disk (`json-file`) and rotated by Docker:
+up to 5 files of 10 MB. To view: `npm run compose -- logs -f call-journal` (also
+`uspacy-gateway`, `n8n`). The logs contain no phones and no conversation texts.
 
-Шлях кожного дзвінка (отримано → транскрибується → … → готово, спроби, причина збою) пишеться в таблицю `call_events` у тій самій транзакції, що й зміна стану; події старші за `EVENTS_KEEP_DAYS` (90) стираються щоночі. Читання — через API (нижче, `X-API-Key`).
+The path of each call (received -> transcribing -> … -> done, attempts, failure
+reason) is written to the `call_events` table in the same transaction as the state
+change; events older than `EVENTS_KEEP_DAYS` (90) are erased every night. They are
+read through the API (below, `X-API-Key`).
 
 ### GET /api/tickets/:id/context
 
-Звернення з усіма його дзвінками, підсумками й транскрипціями (D-88): щоб передати ШІ, коли не знаєте, як розв'язати задачу. Ключ `X-API-Key` той самий.
+A ticket with all its calls, summaries and transcripts (D-88): to hand to an AI
+when you do not know how to solve a task. The same `X-API-Key`.
 
-- `GET /api/tickets/:id/context`: JSON `{ ticket, calls }`; `calls` за часом, від раннього. У кожному дзвінку `summary`, `transcript`, `durationSec`, `direction`, `status`.
-- Телефон приховано (`…0001`), як і довгі числа в підсумках і транскрипціях. `?phone=full` повертає як є.
-- `?format=markdown` дає один текст для вставки в чат (`Content-Type: text/markdown`).
-- Не віддається ніколи: посилання на запис, `raw_payload`, внутрішній номер оператора. Невідомий параметр: `400 { error: 'invalid query', fields }`; немає звернення: `404 { error: 'not found' }`.
-- Приклад: `curl -s -H "X-API-Key: $N8N_API_KEY" "http://127.0.0.1:3000/api/tickets/12/context?format=markdown"`.
+- `GET /api/tickets/:id/context`: JSON `{ ticket, calls }`; `calls` in time order,
+  earliest first. Each call has `summary`, `transcript`, `durationSec`,
+  `direction`, `status`.
+- The phone is masked (`…0001`), as are long numbers in summaries and
+  transcripts. `?phone=full` returns it as is.
+- `?format=markdown` gives one text for pasting into a chat (`Content-Type:
+  text/markdown`).
+- Never returned: the link to the recording, `raw_payload`, the operator's
+  internal number. An unknown parameter: `400 { error: 'invalid query', fields
+  }`; no such ticket: `404 { error: 'not found' }`.
+- Example: `curl -s -H "X-API-Key: $N8N_API_KEY" "http://127.0.0.1:3000/api/tickets/12/context?format=markdown"`.
 
 ### GET /api/calls/:id/events, GET /api/queue
 
-Виконання (D-86), з ключем `X-API-Key`, без телефонів, посилань на записи й тексту розмов.
+Execution (D-86), with the `X-API-Key` key, without phones, recording links or
+conversation text.
 
-- `GET /api/calls/:id/events` — `id` це внутрішній `id` дзвінка (таблиця `calls`; його дає `attention` з `/api/queue`). Відповідь `{ call, events }`: `call` — `id`, `unitalkCallId`, `status`, `attempts`, `startedAt`, `durationSec`, `nextAttemptAt`, `error`, `ticketId`; `events` — `at`, `from` (`null` для отримання), `to`, `attempt`, `detail`, за порядком. Невалідний `id` — 400, невідомий — 404 `{ "error": "not found" }`.
-- `GET /api/queue` — `counts` (усі дзвінки за станами), `waiting` (`due`, `resting`, `oldestDueAt`), `stale` (понад 10 хв у `transcribing`/`summarizing`), `failedLast24h`, `attention` (до 20 дзвінків: `failed` за 24 години й завислі; `id`, `status`, `since`, `detail`).
+- `GET /api/calls/:id/events` — `id` is the internal call `id` (the `calls` table;
+  `attention` from `/api/queue` provides it). The response is `{ call, events }`:
+  `call` — `id`, `unitalkCallId`, `status`, `attempts`, `startedAt`,
+  `durationSec`, `nextAttemptAt`, `error`, `ticketId`; `events` — `at`, `from`
+  (`null` for receipt), `to`, `attempt`, `detail`, in order. An invalid `id` gives
+  400, an unknown one 404 `{ "error": "not found" }`.
+- `GET /api/queue` — `counts` (all calls by state), `waiting` (`due`, `resting`,
+  `oldestDueAt`), `stale` (over 10 minutes in `transcribing`/`summarizing`),
+  `failedLast24h`, `attention` (up to 20 calls: `failed` within 24 hours and
+  stuck ones; `id`, `status`, `since`, `detail`).
 
 ## `GET /health`
 
-| Поле      | Значення                   | Коли                                           |
-| --------- | -------------------------- | ---------------------------------------------- |
-| `status`  | `ok` / `error`             | залежить **лише від БД**; `error` дає HTTP 503 |
-| `db`      | `up` / `down`              | чи відповідає SQLite                           |
-| `whisper` | `disabled` / `up` / `down` | `disabled`, якщо `WHISPER_URL` не задано       |
+| Field     | Value                      | When                                              |
+| --------- | -------------------------- | ------------------------------------------------- |
+| `status`  | `ok` / `error`             | depends **only on the database**; `error` gives HTTP 503 |
+| `db`      | `up` / `down`              | whether SQLite responds                           |
+| `whisper` | `disabled` / `up` / `down` | `disabled` if `WHISPER_URL` is not set            |
 
-Стан Whisper на `status` не впливає: він запасний. Uspacy тут немає (D-26).
-Маршрут не відкритий через тунель (назовні йде лише `/webhook/*`) і доступний
-тільки з цього комп'ютера й з мережі compose.
+The state of Whisper does not affect `status`: it is a fallback. Uspacy is not
+part of this (D-26). The route is not exposed through the tunnel (only
+`/webhook/*` goes outside) and is reachable only from this computer and from the
+compose network.
 
 ## `GET /api/tickets`
 
-Для n8n (D-1): лише з заголовком `X-API-Key: <N8N_API_KEY>`, без нього або з
-невірним ключем — 401 `{ "error": "unauthorized" }`. Назовні через тунель не
-відкритий. Query-фільтри:
+For n8n (D-1): only with the header `X-API-Key: <N8N_API_KEY>`; without it, or
+with a wrong key, the answer is 401 `{ "error": "unauthorized" }`. Not exposed
+outside through the tunnel. Query filters:
 
-- `status` — `IN_PROGRESS`, `TASK_ASSIGNED`, `DONE` або `UNPROCESSED`;
-- `updatedSince` — ISO 8601 **з часовим поясом** (`2026-01-15T10:00:00Z`);
-  повертає звернення з `updatedAt >= updatedSince`;
-- `crmPending=true` (інше значення — 400) — закриті звернення (`DONE`), нотатки яких у CRM ще не записано або вже застаріли: `crmSyncedAt` порожній або `updatedAt > crmSyncedAt` (CRM-2, D-60, D-77). Значення чутливе до регістру (`true`). З `updatedSince` не поєднується (400): курсор сховав би звернення, запис якого раз не вдався; опитуй без нього;
-- `withoutEdrpou=true` (інше значення — 400) — звернення без ЄДРПОУ, будь-якого статусу: для обробника, що прив'язує код (D-77).
+- `status` — `IN_PROGRESS`, `TASK_ASSIGNED`, `DONE` or `UNPROCESSED`;
+- `updatedSince` — ISO 8601 **with a time zone** (`2026-01-15T10:00:00Z`);
+  returns tickets with `updatedAt >= updatedSince`;
+- `crmPending=true` (any other value is 400) — closed tickets (`DONE`) whose CRM
+  notes are not yet written or already stale: `crmSyncedAt` is empty or
+  `updatedAt > crmSyncedAt` (D-60, D-77). The value is case-sensitive
+  (`true`). It cannot be combined with `updatedSince` (400): the cursor would
+  hide a ticket whose write failed once; poll without it;
+- `withoutEdrpou=true` (any other value is 400) — tickets without an EDRPOU code,
+  of any status: for the handler that binds the code (D-77).
 
-Фільтри поєднуються. У відповіді також `crmNotes` — нотатки звернення в CRM, по одній на картку: `[{ "entity": "contacts", "entityId": 5, "noteId": 90 }]` (`entity`: `companies`, `contacts` або `leads`), і `crmSyncedAt` (ISO 8601, `null`, поки не записано).
+Filters can be combined. The response also contains `crmNotes` — the ticket's
+notes in the CRM, one per card: `[{ "entity": "contacts", "entityId": 5,
+"noteId": 90 }]` (`entity`: `companies`, `contacts` or `leads`), and
+`crmSyncedAt` (ISO 8601, `null` until written).
 
 ### PUT /api/tickets/:id/crm-notes
 
-Для n8n після запису нотаток у CRM, з ключем `X-API-Key`. Тіло: `{ "notes": [{ "entity": "contacts", "entityId": 5, "noteId": 90 }], "syncedAt": "2026-01-15T10:00:00Z" }`; `notes` — хоч одна. `notes` зберігаються по картках (та сама картка — оновлюється `noteId`; одна картка двічі в тілі — 400). `syncedAt` — **`updatedAt` звернення, який n8n прочитав**, а не час запису: якщо звернення змінили, поки n8n писав, воно лишається новішим і знову потрапляє в `crmPending`. Без `syncedAt` нотатки зберігаються, а звернення лишається pending (якась картка ще без нотатки). `updatedAt` маршрут не міняє. Відповідь — звернення, як у списку; невалідне тіло чи id — 400 (також коли `syncedAt` пізніший за `updatedAt`), немає звернення — 404, `syncedAt` старіший за збережений — 409 `stale syncedAt` (такий самий повтор — 200). Усе виконується в одній транзакції: при помилці не збережеться нічого.
+For n8n after writing notes to the CRM, with the `X-API-Key` key. Body: `{
+"notes": [{ "entity": "contacts", "entityId": 5, "noteId": 90 }], "syncedAt":
+"2026-01-15T10:00:00Z" }`; `notes` — at least one. `notes` are stored per card
+(the same card — `noteId` is updated; the same card twice in the body — 400).
+`syncedAt` is **the `updatedAt` of the ticket that n8n read**, not the time of the
+write: if the ticket was changed while n8n was writing, it stays newer and again
+lands in `crmPending`. Without `syncedAt` the notes are stored and the ticket
+stays pending (some card still has no note). The route does not change
+`updatedAt`. The response is the ticket, as in the list; an invalid body or id is
+400 (also when `syncedAt` is later than `updatedAt`), no such ticket is 404, a
+`syncedAt` older than the stored one is 409 `stale syncedAt` (an identical repeat
+is 200). Everything runs in one transaction: on error nothing is stored.
 
 ### GET /api/stats/daily
 
-Лічильники за календарні дні (за Києвом) для таблиці годин, з ключем `X-API-Key`. Параметри обов'язкові: `from`, `to` — дати `YYYY-MM-DD` (обидві включно, до 62 днів). Відповідь — масив по кожній даті діапазону, також для днів без подій: `{ "date": "2026-01-15", "calls": 12, "technicalTickets": 3 }`.
+Counters per calendar day (Kyiv time) for the hours table, with the `X-API-Key`
+key. The parameters are required: `from`, `to` — dates `YYYY-MM-DD` (both
+inclusive, up to 62 days). The response is an array with one item per date of the
+range, also for days without events: `{ "date": "2026-01-15", "calls": 12,
+"technicalTickets": 3 }`.
 
-- `calls` — усі дзвінки, що є в БД, у будь-якому напрямку й статусі (разом із пропущеними, короткими й невдалими); день за `startedAt`, а якщо його немає — за `receivedAt`. Чужих операторів у БД немає (FR-3);
-- `technicalTickets` — звернення з `isTechnical`, **створені** цього дня (`openedAt`), а не закриті.
+- `calls` — all calls in the database, in any direction and status (including
+  missed, short and failed ones); the day is taken from `startedAt`, or from
+  `receivedAt` if there is none. There are no other operators' calls in the
+  database;
+- `technicalTickets` — tickets with `isTechnical`, **created** on this day
+  (`openedAt`), not closed on it.
 
-Помилка — 400 `{ "error": "invalid query: <поля>" }` (дата з часом, неіснуючий день, `from` після `to`, довше 62 днів, зайвий параметр).
+An error is 400 `{ "error": "invalid query: <fields>" }` (a date with a time, a
+non-existent day, `from` after `to`, longer than 62 days, an extra parameter).
 
 ### PATCH /api/tickets/:id
 
-Ручна правка звернення, з тим самим ключем `X-API-Key`. Тіло — JSON, хоча б одне поле з: `edrpou` (8, 10 або 12 цифр; `null` очищає), `companyTitle` (текст до 300 символів; `null` очищає), `summary` (непорожній текст до 2000), `status` (`IN_PROGRESS`, `TASK_ASSIGNED`, `DONE`, `UNPROCESSED`), `isTechnical` (`true`/`false`). Інші поля (телефон, дати, дзвінки) змінити не можна. Відповідь — звернення в тому самому вигляді, що в списку. `updatedAt` оновлюється, тож журнал і спільна таблиця підхоплять правку за наступний запуск. `DONE` ставить `closedAt` = `lastCallAt`, інший статус очищає `closedAt`.
+Manual correction of a ticket, with the same `X-API-Key`. The body is JSON with
+at least one of the fields: `edrpou` (8, 10 or 12 digits; `null` clears),
+`companyTitle` (text up to 300 characters; `null` clears), `summary` (non-empty
+text up to 2000), `status` (`IN_PROGRESS`, `TASK_ASSIGNED`, `DONE`,
+`UNPROCESSED`), `isTechnical` (`true`/`false`). Other fields (phone, dates, calls)
+cannot be changed. The response is the ticket in the same form as in the list.
+`updatedAt` is updated, so the journal and the shared table pick up the
+correction on the next run. `DONE` sets `closedAt` = `lastCallAt`, any other
+status clears `closedAt`.
 
-Query `?ifNoEdrpou=true` (D-78): правка робиться, лише якщо в звернення ще немає `edrpou`, інакше 409 `{ "error": "edrpou already set" }` і нічого не змінюється; так обробник прив'язки не затирає код, який поставили тим часом. Інше значення — 400.
+Query `?ifNoEdrpou=true` (D-78): the correction is made only if the ticket has no
+`edrpou` yet, otherwise 409 `{ "error": "edrpou already set" }` and nothing
+changes; this way the binding handler does not overwrite a code that was set in
+the meantime. Any other value is 400.
 
-Помилки: 400 `{ "error": "invalid id" }` чи `{ "error": "invalid body: <поля>" }`, 404 `{ "error": "ticket not found" }`. Ручні поля автоматика не захищає (D-69): новий дзвінок по цьому зверненню може переписати `summary`, `status`, `isTechnical`; `edrpou` зберігається, поки модель не обрала іншу компанію.
+Errors: 400 `{ "error": "invalid id" }` or `{ "error": "invalid body: <fields>"
+}`, 404 `{ "error": "ticket not found" }`. Manual fields are not protected from
+automation (D-69): a new call on this ticket can overwrite `summary`, `status`,
+`isTechnical`; `edrpou` is kept until the model chooses a different company.
 
-## Розробка
+## Development
 
 ```bash
-npm run start:dev          # застосунок із перезапуском
-npm test                   # unit-тести всіх workspace
+npm run start:dev          # the application with restart on change
+npm test                   # unit tests of all workspaces
 npm run test:e2e
 npm run lint
 npm run build
 ```
 
-`start:dev` **не застосовує міграції**. Для локальної БД:
+`start:dev` **does not apply migrations**. For a local database:
 
 ```bash
 npm run migrate:deploy -w call-journal
 ```
 
-Не запускайте `migrate:dev` на справжніх даних: він може запропонувати скинути
-БД. Тести працюють на тимчасових базах і справжньої не торкаються.
+Do not run `migrate:dev` on real data: it may offer to reset the database. Tests
+run on temporary databases and never touch a real one.
 
-## Дані й безпека
+## Data and security
 
-- справжні телефони, транскрипції, записи й посилання на записи (саме
-  посилання є секретом) не потрапляють у код, тести, документи, логи й git;
-  у тестах лише вигадані фікстури на кшталт `380000000001`;
-- резервні копії БД лежать у `backups/` поруч із файлом БД (той самий диск);
-- вебхук приймається за адресою `/webhook/unitalk/<WEBHOOK_TOKEN>`.
+- real phones, transcripts, recordings and recording links (the link itself is a
+  secret) do not go into code, tests, documents, logs or git; tests use only
+  made-up fixtures such as `380000000001`;
+- database backups live in `backups/` next to the database file (the same disk);
+- the webhook is accepted at `/webhook/unitalk/<WEBHOOK_TOKEN>`.
