@@ -114,6 +114,24 @@ describe('CallsService queue', () => {
       expect(claimed.filter(Boolean)).toHaveLength(1);
     });
 
+    // the test above does not prove the condition of the update: SQLite runs the
+    // two claims one after another, so the second finds no pending call at all.
+    // Here both read the call before either writes: only `updateMany` decides.
+    it('gives the call to one of two claims that both read it as pending', async () => {
+      const row = await insert('one');
+      vi.spyOn(db.prisma.call, 'findFirst').mockResolvedValue(row);
+
+      const claimed = await Promise.all([
+        service.claimNext(['4550'], now),
+        service.claimNext(['4550'], now),
+      ]);
+
+      expect(claimed.filter(Boolean)).toHaveLength(1);
+      await expect(find('one')).resolves.toMatchObject({
+        procStatus: ProcStatus.TRANSCRIBING,
+      });
+    });
+
     it('waits for next_attempt_at (FR-8)', async () => {
       await insert('retry', { nextAttemptAt: minutes(1) });
 
@@ -615,6 +633,26 @@ describe('CallsService queue', () => {
         ]);
 
         expect(claimed.filter(Boolean)).toHaveLength(1);
+      });
+
+      // both claims read the call as transcribed before either writes: only the
+      // condition of `updateMany` decides (see claimNext above)
+      it('gives the call to one of two claims that both read it as transcribed', async () => {
+        const row = await transcribed('one');
+        const found = { ...row, transcript: { callId: row.id, text: 'text' } };
+        vi.spyOn(db.prisma.call, 'findUnique').mockResolvedValue(
+          found as never,
+        );
+
+        const claimed = await Promise.all([
+          service.claimTranscribed(['4550'], now),
+          service.claimTranscribed(['4550'], now),
+        ]);
+
+        expect(claimed.filter(Boolean)).toHaveLength(1);
+        await expect(find('one')).resolves.toMatchObject({
+          procStatus: ProcStatus.SUMMARIZING,
+        });
       });
 
       it('gives null as the text of a call without a transcript', async () => {

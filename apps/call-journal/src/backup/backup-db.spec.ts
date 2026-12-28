@@ -61,6 +61,19 @@ describe('backupDatabase', () => {
     ]);
   });
 
+  it('keeps the daily snapshots apart from the other kinds', async () => {
+    await backupDatabase(db.file, 'shutdown', 1, at(0));
+    for (const second of [1, 2, 3]) {
+      await backupDatabase(db.file, 'daily', 2, at(second));
+    }
+
+    expect(await names()).toEqual([
+      'daily-20260115-100002000.sqlite',
+      'daily-20260115-100003000.sqlite',
+      'shutdown-20260115-100000000.sqlite',
+    ]);
+  });
+
   it('leaves files that are not its own copies alone', async () => {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'notes.txt'), 'mine');

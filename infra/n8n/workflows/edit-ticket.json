@@ -1,5 +1,7 @@
 {
-  "name": "Правка звернення через форму",
+  "id": "PMzkPqewm28hnUNs",
+  "name": "Правка звернення",
+  "active": false,
   "nodes": [
     {
       "parameters": {
@@ -45,12 +47,16 @@
       },
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.8,
-      "position": [-224, 0],
+      "position": [
+        -224,
+        0
+      ],
       "id": "5941e58d-98cc-4516-9eb9-c334b86ca6e9",
       "name": "On form submission",
+      "webhookId": "1df66aa8-0333-4461-95ae-0d76ec2fe14a",
       "credentials": {
         "httpBasicAuth": {
-          "name": "Basic Auth account Form"
+          "name": "OleksandrBazhyn"
         }
       }
     },
@@ -76,7 +82,10 @@
       },
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
-      "position": [0, 0],
+      "position": [
+        0,
+        0
+      ],
       "id": "8bf89190-fe93-4050-8f8f-c96f29cd653b",
       "name": "Edit Fields"
     },
@@ -93,17 +102,19 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [224, 0],
+      "position": [
+        224,
+        0
+      ],
       "id": "9ff12397-facd-4e87-9fb4-22044ced6355",
       "name": "Виправити звернення",
       "credentials": {
         "httpHeaderAuth": {
-          "name": "Header Auth account CallJournal"
+          "name": "Header Auth account"
         }
       }
     }
   ],
-  "pinData": {},
   "connections": {
     "On form submission": {
       "main": [
@@ -128,13 +139,18 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "EhNB5uzKOvQV1x0K",
+    "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
   },
   "meta": {
     "templateCredsSetupCompleted": true
   },
-  "nodeGroups": [],
   "tags": []
 }

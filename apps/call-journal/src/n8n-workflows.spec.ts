@@ -1,6 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import {
+  findLeaks,
+  type Workflow as Clean,
+} from '../../../infra/n8n/sanitize.mjs';
 
 const WORKFLOWS_DIR = join(import.meta.dirname, '../../../infra/n8n/workflows');
 
@@ -40,12 +44,19 @@ describe('n8n workflows in git (D-14)', async () => {
     it('has no pinned data, instance id or credential id', async () => {
       const workflow = await load(file);
       expect(workflow.pinData ?? {}).toEqual({});
-      expect(workflow.meta).not.toHaveProperty('instanceId');
+      // a workflow without `meta` has no instance id either
+      expect(workflow.meta ?? {}).not.toHaveProperty('instanceId');
       for (const node of workflow.nodes) {
         for (const credential of Object.values(node.credentials ?? {})) {
           expect(credential).not.toHaveProperty('id');
         }
       }
+    });
+
+    // D-87: the same check as `npm run n8n:check` in CI
+    it('has no link of a sheet, chat, phone, mail or token', async () => {
+      const workflow = (await load(file)) as unknown as Clean;
+      expect(findLeaks(workflow)).toEqual([]);
     });
 
     it('connects only nodes that exist', async () => {
@@ -141,7 +152,8 @@ describe('bind-edrpou.json', () => {
     );
     expect(JSON.stringify(write?.parameters)).toContain('ifNoEdrpou');
     expect(lookup?.parameters['options']).toEqual({
-      batching: { batch: { batchSize: 1, batchInterval: 1000 } },
+      // n8n leaves out `batchInterval`: its default is 1000 ms, one a second
+      batching: { batch: { batchSize: 1 } },
     });
   });
 
@@ -375,7 +387,8 @@ describe('crm-notes.json', () => {
     const workflow = await load('crm-notes.json');
     const node = workflow.nodes.find((n) => n.name === 'Записати нотатки');
     expect(node?.parameters['options']).toEqual({
-      batching: { batch: { batchSize: 1, batchInterval: 1000 } },
+      // n8n leaves out `batchInterval`: its default is 1000 ms, one a second
+      batching: { batch: { batchSize: 1 } },
     });
   });
 });
@@ -544,8 +557,10 @@ describe('monitor-health.json', () => {
       'n8n-nodes-base.telegram',
     ]);
     const schedule = workflow.nodes[0]!;
-    expect(JSON.stringify(schedule.parameters)).toContain(
-      '"minutesInterval":5',
+    // n8n leaves out a value that is its default: `minutesInterval` is 5 by default
+    expect(JSON.stringify(schedule.parameters)).toContain('"field":"minutes"');
+    expect(JSON.stringify(schedule.parameters)).not.toContain(
+      'minutesInterval',
     );
     const urls = (
       runInNewContext(
@@ -662,5 +677,386 @@ describe('monitor-health.json', () => {
 
     expect(run.texts[0]).not.toContain('secret-host');
     expect(run.texts[0]).not.toContain('380000000001');
+  });
+});
+
+// D-86, N8N-3: the owner is told when the queue does not move: a call failed,
+// hangs, or waits too long. Only ids, counts and the safe reason (the same text
+// the call keeps in `calls.error`) go into a message.
+describe('monitor-queue.json', () => {
+  const FILE = 'monitor-queue.json';
+  const NOW = new Date('2026-01-15T12:00:00Z');
+
+  const nodeOf = async (name: string) =>
+    (await load(FILE)).nodes.find((n) => n.name === name);
+
+  const queue = (override: Record<string, unknown> = {}) => ({
+    json: {
+      statusCode: 200,
+      body: {
+        counts: {},
+        waiting: { due: 0, resting: 0, oldestDueAt: null },
+        stale: 0,
+        failedLast24h: 0,
+        attention: [],
+        ...override,
+      },
+    },
+  });
+  const failed = (id: number, detail: string | null = 'invalid answer') => ({
+    id,
+    status: 'FAILED',
+    since: '2026-01-15T11:00:00.000Z',
+    detail,
+  });
+  const waiting = (due: number, minutesAgo: number) =>
+    queue({
+      waiting: {
+        due,
+        resting: 0,
+        oldestDueAt: new Date(
+          NOW.getTime() - minutesAgo * 60_000,
+        ).toISOString(),
+      },
+    });
+
+  // one run of the node "Зміни стану" at NOW; `stored` is the static data
+  const check = async (
+    answer: unknown,
+    stored?: Record<string, unknown>,
+  ): Promise<{ texts: string[]; stored: Record<string, unknown> }> => {
+    const staticData: Record<string, unknown> = { queue: stored };
+    const RealDate = Date;
+    class FixedDate extends RealDate {
+      constructor(...args: unknown[]) {
+        super(...((args.length ? args : [NOW.getTime()]) as [number]));
+      }
+      static override now() {
+        return NOW.getTime();
+      }
+    }
+    const out = runInNewContext(
+      `(function () {\n${(await nodeOf('Зміни стану'))?.parameters['jsCode'] as string}\n})()`,
+      {
+        $input: { first: () => answer },
+        $getWorkflowStaticData: () => staticData,
+        Date: FixedDate,
+      },
+    ) as Array<{ json: { text: string } }>;
+    return {
+      texts: out.map((item) => item.json.text),
+      stored: staticData['queue'] as Record<string, unknown>,
+    };
+  };
+
+  it('asks the queue every ten minutes with the key of call-journal and tells Telegram', async () => {
+    const workflow = await load(FILE);
+    expect(workflow.nodes.map((n) => n.type)).toEqual([
+      'n8n-nodes-base.scheduleTrigger',
+      'n8n-nodes-base.httpRequest',
+      'n8n-nodes-base.code',
+      'n8n-nodes-base.telegram',
+    ]);
+    expect(JSON.stringify(workflow.nodes[0]!.parameters)).toContain(
+      '"minutesInterval":10',
+    );
+    const http = workflow.nodes[1]!;
+    expect(http.parameters['url']).toBe('http://call-journal:3000/api/queue');
+    expect(http.parameters['genericAuthType']).toBe('httpHeaderAuth');
+    expect(http.credentials).toEqual({
+      httpHeaderAuth: { name: 'Header Auth account CallJournal' },
+    });
+    expect(http.parameters['options']).toEqual({
+      timeout: 10000,
+      response: { response: { fullResponse: true, neverError: true } },
+    });
+    expect((http as unknown as { onError: string }).onError).toBe(
+      'continueRegularOutput',
+    );
+    expect(workflow.settings?.['saveDataSuccessExecution']).toBe('none');
+    // the chat is set on import, as in the other workflows
+    expect(workflow.nodes[3]!.parameters['chatId']).toBe(
+      'REPLACE_WITH_CHAT_ID',
+    );
+  });
+
+  it('is silent while the queue moves', async () => {
+    const run = await check(waiting(2, 5));
+
+    expect(run.texts).toEqual([]);
+  });
+
+  it('tells about a failed call once, with its id and the reason', async () => {
+    const answer = queue({ failedLast24h: 1, attention: [failed(7)] });
+
+    const first = await check(answer);
+    const again = await check(answer, first.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toMatch(/^\[support-copilot\] /);
+    expect(first.texts[0]).toContain('7');
+    expect(first.texts[0]).toContain('invalid answer');
+    expect(again.texts).toEqual([]);
+  });
+
+  it('tells about a new failed call, not about the old one again', async () => {
+    const first = await check(
+      queue({ failedLast24h: 1, attention: [failed(7)] }),
+    );
+
+    const next = await check(
+      queue({ failedLast24h: 2, attention: [failed(7), failed(9, null)] }),
+      first.stored,
+    );
+
+    expect(next.texts).toHaveLength(1);
+    expect(next.texts[0]).toContain('9');
+    expect(next.texts[0]).not.toContain('invalid answer');
+  });
+
+  it('masks a long number in the reason: it could be a phone', async () => {
+    const run = await check(
+      queue({
+        failedLast24h: 1,
+        attention: [failed(7, 'odd answer for 380000000001')],
+      }),
+    );
+
+    expect(run.texts[0]).not.toContain('380000000001');
+  });
+
+  it('puts all the new failed calls of a run into one message', async () => {
+    const run = await check(
+      queue({ failedLast24h: 3, attention: [failed(1), failed(2), failed(3)] }),
+    );
+
+    expect(run.texts).toHaveLength(1);
+  });
+
+  it('tells once that calls hang, and once that they do not', async () => {
+    const hung = queue({
+      stale: 2,
+      attention: [
+        {
+          id: 4,
+          status: 'SUMMARIZING',
+          since: '2026-01-15T11:00:00.000Z',
+          detail: null,
+        },
+      ],
+    });
+
+    const first = await check(hung);
+    const again = await check(hung, first.stored);
+    const back = await check(queue(), again.stored);
+    const quiet = await check(queue(), back.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toContain('2');
+    expect(again.texts).toEqual([]);
+    expect(back.texts).toHaveLength(1);
+    expect(quiet.texts).toEqual([]);
+  });
+
+  it('tells that the queue stands when a call waits for over half an hour', async () => {
+    const stands = await check(waiting(3, 45));
+    const sameStill = await check(waiting(4, 60), stands.stored);
+    const moves = await check(waiting(1, 2), sameStill.stored);
+
+    expect(stands.texts).toHaveLength(1);
+    expect(stands.texts[0]).toContain('3');
+    expect(stands.texts[0]).toContain('45');
+    expect(sameStill.texts).toEqual([]);
+    expect(moves.texts).toHaveLength(1);
+  });
+
+  it('does not call a wait of half an hour a stand', async () => {
+    expect((await check(waiting(1, 30))).texts).toEqual([]);
+    expect((await check(waiting(1, 31))).texts).toHaveLength(1);
+  });
+
+  it('tells once that the key is rejected, and says nothing about a service that is down', async () => {
+    const rejected = {
+      json: { statusCode: 401, body: { error: 'unauthorized' } },
+    };
+    const noAnswer = { json: { error: { message: 'connect ECONNREFUSED' } } };
+
+    const first = await check(rejected);
+    const again = await check(rejected, first.stored);
+    const down = await check(noAnswer, again.stored);
+
+    expect(first.texts).toHaveLength(1);
+    expect(first.texts[0]).toContain('ключ');
+    expect(again.texts).toEqual([]);
+    // monitor-health tells that call-journal is down; no second message here
+    expect(down.texts).toEqual([]);
+  });
+
+  it('keeps what it knew while the service does not answer', async () => {
+    const stands = await check(waiting(3, 45));
+
+    const down = await check(
+      { json: { error: { message: 'timeout' } } },
+      stands.stored,
+    );
+    const back = await check(waiting(3, 47), down.stored);
+
+    expect(down.texts).toEqual([]);
+    expect(back.texts).toEqual([]);
+  });
+
+  it('remembers at most the last 200 failed calls', async () => {
+    const many = Array.from({ length: 20 }, (_, i) => failed(i + 1));
+    let stored: Record<string, unknown> | undefined;
+    for (let round = 0; round < 12; round++) {
+      const attention = many.map((c) => ({ ...c, id: c.id + round * 20 }));
+      stored = (await check(queue({ failedLast24h: 20, attention }), stored))
+        .stored;
+    }
+
+    expect(((stored?.['failed'] ?? []) as number[]).length).toBeLessThanOrEqual(
+      200,
+    );
+  });
+});
+
+// D-88: the owner gives the id of a ticket and gets the text for an AI
+describe('ticket-context.json', () => {
+  const FILE = 'ticket-context.json';
+  const nodeOf = async (name: string) =>
+    (await load(FILE)).nodes.find((n) => n.name === name);
+  const run = async (name: string, input: unknown) =>
+    runInNewContext(
+      `(function () {\n${(await nodeOf(name))?.parameters['jsCode'] as string}\n})()`,
+      { $input: { first: () => ({ json: input }) } },
+    ) as Array<{ json: Record<string, unknown> }>;
+
+  it('is a webhook that answers through the last node, and reads the ticket from call-journal with the key', async () => {
+    const workflow = await load(FILE);
+
+    const hook = await nodeOf('Запит з id');
+    expect(hook?.type).toBe('n8n-nodes-base.webhook');
+    expect(hook?.parameters).toMatchObject({
+      httpMethod: 'GET',
+      path: 'ticket-context',
+      responseMode: 'responseNode',
+    });
+    const http = await nodeOf('Звернення з дзвінками');
+    expect(http?.parameters['genericAuthType']).toBe('httpHeaderAuth');
+    expect(http?.credentials).toEqual({
+      httpHeaderAuth: { name: 'Header Auth account CallJournal' },
+    });
+    expect(http?.parameters['options']).toEqual({
+      response: {
+        response: {
+          fullResponse: true,
+          neverError: true,
+          responseFormat: 'text',
+        },
+      },
+      timeout: 30000,
+    });
+    expect((await nodeOf('Віддати текст'))?.type).toBe(
+      'n8n-nodes-base.respondToWebhook',
+    );
+    // a transcript must not stay in the execution history of n8n
+    expect(workflow.settings?.['saveDataSuccessExecution']).toBe('none');
+    expect(workflow.settings?.['saveDataErrorExecution']).toBe('none');
+  });
+
+  it('asks for the text with the phone hidden, and for the whole phone only on request', async () => {
+    const [masked] = await run('Перевірка id', { query: { id: '12' } });
+    expect(masked!.json).toEqual({
+      valid: true,
+      url: 'http://call-journal:3000/api/tickets/12/context?format=markdown&phone=masked',
+    });
+
+    const [full] = await run('Перевірка id', {
+      query: { id: '12', phone: 'full' },
+    });
+    expect(full!.json['url']).toMatch(/&phone=full$/);
+
+    const [other] = await run('Перевірка id', {
+      query: { id: '12', phone: 'anything' },
+    });
+    expect(other!.json['url']).toMatch(/&phone=masked$/);
+  });
+
+  it.each([
+    undefined,
+    '',
+    'abc',
+    '0',
+    '01',
+    '1e3',
+    '1.5',
+    '12/../x',
+    '12?x=1',
+    '12345678901',
+  ])('takes %j for no id and builds no address', async (id) => {
+    const [out] = await run('Перевірка id', { query: { id } });
+
+    expect(out!.json['valid']).toBe(false);
+    expect(out!.json).not.toHaveProperty('url');
+    expect(out!.json['text']).toMatch(/\?id=12/);
+  });
+
+  it('gives the text as it is, and says plainly why there is none', async () => {
+    const answer = async (json: Record<string, unknown>) =>
+      (await run('Відповідь', json))[0]!.json;
+
+    expect(await answer({ statusCode: 200, body: '# Звернення №1' })).toEqual({
+      text: '# Звернення №1',
+      code: 200,
+    });
+    // n8n may put the text in `data` of the body or of the item
+    expect(
+      await answer({ statusCode: 200, body: { data: '# Текст' } }),
+    ).toEqual({
+      text: '# Текст',
+      code: 200,
+    });
+    expect(await answer({ statusCode: 200, data: '# Текст' })).toEqual({
+      text: '# Текст',
+      code: 200,
+    });
+    expect(await answer({ valid: false, text: 'Вкажіть id' })).toEqual({
+      text: 'Вкажіть id',
+      code: 400,
+    });
+    expect(
+      await answer({ statusCode: 404, body: '{"error":"not found"}' }),
+    ).toEqual({
+      text: 'Звернення не знайдено',
+      code: 404,
+    });
+    expect((await answer({ statusCode: 401 }))['text']).toMatch(
+      /Header Auth account CallJournal/,
+    );
+    expect(await answer({ statusCode: 503, body: 'x' })).toMatchObject({
+      code: 502,
+    });
+    expect(await answer({ error: 'down' })).toMatchObject({ code: 502 });
+  });
+
+  it('names the fields of an answer it does not understand, never a value', async () => {
+    const [out] = await run('Відповідь', {
+      statusCode: 200,
+      body: { secret: 'Розмова 380000000001' },
+    });
+
+    expect(out!.json['code']).toBe(502);
+    expect(out!.json['text']).toMatch(/поля: statusCode, body; body: object/);
+    expect(JSON.stringify(out!.json)).not.toContain('380000000001');
+    expect(JSON.stringify(out!.json)).not.toContain('Розмова');
+  });
+
+  it('never repeats a body it does not know', async () => {
+    const [out] = await run('Відповідь', {
+      statusCode: 500,
+      body: 'secret 380000000001',
+    });
+
+    expect(JSON.stringify(out!.json)).not.toContain('380000000001');
   });
 });

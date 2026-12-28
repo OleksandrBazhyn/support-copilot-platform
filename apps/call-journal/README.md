@@ -227,6 +227,29 @@ npm run compose -- exec call-journal node dist/scripts/analyze-calls-cli.js --li
 звертається до Uspacy на кроці LLM (компанії й ЄДРПОУ, D-62), то це по одному
 запиту на повернутий дзвінок.
 
+## Логи й журнал подій (D-86)
+
+Логи кожного контейнера лежать на диску (`json-file`) і ротуються Docker-ом: до 5 файлів по 10 МБ. Дивитись: `npm run compose -- logs -f call-journal` (також `uspacy-gateway`, `n8n`). У логах немає телефонів і текстів розмов.
+
+Шлях кожного дзвінка (отримано → транскрибується → … → готово, спроби, причина збою) пишеться в таблицю `call_events` у тій самій транзакції, що й зміна стану; події старші за `EVENTS_KEEP_DAYS` (90) стираються щоночі. Читання — через API (нижче, `X-API-Key`).
+
+### GET /api/tickets/:id/context
+
+Звернення з усіма його дзвінками, підсумками й транскрипціями (D-88): щоб передати ШІ, коли не знаєте, як розв'язати задачу. Ключ `X-API-Key` той самий.
+
+- `GET /api/tickets/:id/context`: JSON `{ ticket, calls }`; `calls` за часом, від раннього. У кожному дзвінку `summary`, `transcript`, `durationSec`, `direction`, `status`.
+- Телефон приховано (`…0001`), як і довгі числа в підсумках і транскрипціях. `?phone=full` повертає як є.
+- `?format=markdown` дає один текст для вставки в чат (`Content-Type: text/markdown`).
+- Не віддається ніколи: посилання на запис, `raw_payload`, внутрішній номер оператора. Невідомий параметр: `400 { error: 'invalid query', fields }`; немає звернення: `404 { error: 'not found' }`.
+- Приклад: `curl -s -H "X-API-Key: $N8N_API_KEY" "http://127.0.0.1:3000/api/tickets/12/context?format=markdown"`.
+
+### GET /api/calls/:id/events, GET /api/queue
+
+Виконання (D-86), з ключем `X-API-Key`, без телефонів, посилань на записи й тексту розмов.
+
+- `GET /api/calls/:id/events` — `id` це внутрішній `id` дзвінка (таблиця `calls`; його дає `attention` з `/api/queue`). Відповідь `{ call, events }`: `call` — `id`, `unitalkCallId`, `status`, `attempts`, `startedAt`, `durationSec`, `nextAttemptAt`, `error`, `ticketId`; `events` — `at`, `from` (`null` для отримання), `to`, `attempt`, `detail`, за порядком. Невалідний `id` — 400, невідомий — 404 `{ "error": "not found" }`.
+- `GET /api/queue` — `counts` (усі дзвінки за станами), `waiting` (`due`, `resting`, `oldestDueAt`), `stale` (понад 10 хв у `transcribing`/`summarizing`), `failedLast24h`, `attention` (до 20 дзвінків: `failed` за 24 години й завислі; `id`, `status`, `since`, `detail`).
+
 ## `GET /health`
 
 | Поле      | Значення                   | Коли                                           |

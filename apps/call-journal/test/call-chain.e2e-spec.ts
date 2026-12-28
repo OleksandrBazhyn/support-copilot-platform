@@ -170,5 +170,30 @@ describe('Call chain (e2e)', () => {
         where: { callId: third.id },
       }),
     ).resolves.toMatchObject({ text: TEXTS['1000000003'] });
+
+    // D-86: the whole way of a call is in its events, in order, from the
+    // webhook to done; a call without content says so
+    const trail = async (id: number) =>
+      (
+        await db.prisma.callEvent.findMany({
+          where: { callId: id },
+          orderBy: { id: 'asc' },
+        })
+      ).map((event) => `${event.fromStatus}>${event.toStatus}`);
+    expect(await trail(first.id)).toEqual([
+      'null>PENDING',
+      'PENDING>TRANSCRIBING',
+      'TRANSCRIBING>TRANSCRIBED',
+      'TRANSCRIBED>SUMMARIZING',
+      'SUMMARIZING>DONE',
+    ]);
+    const last = await db.prisma.callEvent.findFirstOrThrow({
+      where: { callId: third.id },
+      orderBy: { id: 'desc' },
+    });
+    expect(last).toMatchObject({
+      toStatus: ProcStatus.DONE,
+      detail: 'no content',
+    });
   });
 });

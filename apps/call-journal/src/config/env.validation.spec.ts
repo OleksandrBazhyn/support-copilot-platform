@@ -29,6 +29,7 @@ describe('validateEnv', () => {
       PORT: 8080,
       HOST: '127.0.0.1',
       BACKUP_KEEP: 14,
+      EVENTS_KEEP_DAYS: 90,
       TICKET_CANDIDATE_DAYS: 14,
       MIN_TRANSCRIBE_SEC: 3,
       PROCESSING_ENABLED: true,
@@ -54,6 +55,22 @@ describe('validateEnv', () => {
     expect(validateEnv(required).BACKUP_KEEP).toBe(14);
     expect(validateEnv({ ...required, BACKUP_KEEP: '3' }).BACKUP_KEEP).toBe(3);
   });
+
+  it('keeps the call events for 90 days unless told otherwise (D-86)', () => {
+    expect(validateEnv(required).EVENTS_KEEP_DAYS).toBe(90);
+    expect(
+      validateEnv({ ...required, EVENTS_KEEP_DAYS: '30' }).EVENTS_KEEP_DAYS,
+    ).toBe(30);
+  });
+
+  it.each(['0', '-1', '1.5', 'many', '4000'])(
+    'rejects EVENTS_KEEP_DAYS=%s',
+    (value) => {
+      expect(() =>
+        validateEnv({ ...required, EVENTS_KEEP_DAYS: value }),
+      ).toThrow(/EVENTS_KEEP_DAYS/);
+    },
+  );
 
   it.each(['0', '-1', '1.5', 'many'])('rejects BACKUP_KEEP=%s', (value) => {
     expect(() => validateEnv({ ...required, BACKUP_KEEP: value })).toThrow(
@@ -231,6 +248,7 @@ describe('envSchema', () => {
       ...valid,
       OPERATOR_EXTENSIONS: ['4550', '4551'],
       BACKUP_KEEP: 14,
+      EVENTS_KEEP_DAYS: 90,
       TICKET_CANDIDATE_DAYS: 14,
       MIN_TRANSCRIBE_SEC: 3,
       PROCESSING_ENABLED: true,

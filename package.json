@@ -21,6 +21,9 @@
     "prestart:dev:gateway": "npm run build:deps",
     "start:dev:gateway": "npm run start:dev -w uspacy-gateway",
     "compose": "docker compose --env-file apps/call-journal/.env -f infra/docker-compose.yaml",
+    "n8n:export": "node infra/n8n/sync.mjs export",
+    "n8n:import": "node infra/n8n/sync.mjs import",
+    "n8n:check": "node infra/n8n/check.mjs",
     "prepare": "husky"
   },
   "allowScripts": {

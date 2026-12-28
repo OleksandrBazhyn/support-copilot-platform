@@ -27,6 +27,9 @@ export const envSchema = z.object({
   // how many database copies of each kind (on shutdown, before a migration)
   // are kept in `backups/` next to the database file
   BACKUP_KEEP: z.coerce.number().int().min(1).max(365).default(14),
+  // how many days the events of the calls are kept (D-86); older ones are
+  // deleted every night
+  EVENTS_KEEP_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   // how many days back a call looks for a ticket to join (D-20); counted from
   // the call's start, not from now
   TICKET_CANDIDATE_DAYS: z.coerce.number().int().min(1).max(365).default(14),

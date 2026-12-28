@@ -1,0 +1,214 @@
+{
+  "name": "Звернення для ШІ",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "ticket-context",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7001",
+      "name": "Запит з id",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7a01"
+    },
+    {
+      "parameters": {
+        "jsCode": "// the ticket id comes in the address: ?id=12 (and ?phone=full for the whole number)\nconst query = $input.first().json.query ?? {};\nconst id = String(query.id ?? '');\nconst phone = query.phone === 'full' ? 'full' : 'masked';\n// digits only, so that nothing but a number goes into the address of the request\nif (!/^[1-9]\\d{0,9}$/.test(id)) {\n  return [{ json: { valid: false, text: 'Вкажіть id звернення: ?id=12 (повний номер телефону: &phone=full)' } }];\n}\nconst url = 'http://call-journal:3000/api/tickets/' + id + '/context?format=markdown&phone=' + phone;\nreturn [{ json: { valid: true, url } }];\n"
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7002",
+      "name": "Перевірка id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7011",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7003",
+      "name": "Id правильний?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7004",
+      "name": "Звернення з дзвінками",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        -96
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Header Auth account CallJournal"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// the answer of the request, or the refusal of the check; the text of a transcript is not logged\nconst first = $input.first().json;\nif (first.valid === false) return [{ json: { text: first.text, code: 400 } }];\nconst status = first.statusCode;\n// the text of the answer is in the body; n8n may also put it in `data` of the body or of the item\nconst textOf = [first.body, first.body?.data, first.data].find((value) => typeof value === 'string');\nif (status === 200 && textOf !== undefined) return [{ json: { text: textOf, code: 200 } }];\nif (status === 404) return [{ json: { text: 'Звернення не знайдено', code: 404 } }];\nif (status === 401) return [{ json: { text: 'Ключ API відхилено: перевірте підключення «Header Auth account CallJournal»', code: 502 } }];\n// the names of the fields and the kind of the body, never a value: it may be a transcript\nconst shape = Object.keys(first).join(', ') + '; body: ' + (first.body === null ? 'null' : typeof first.body);\nreturn [{ json: { text: 'call-journal не відповів як слід (код ' + (status ?? 'немає') + ', поля: ' + shape + ')', code: 502 } }];\n"
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7005",
+      "name": "Відповідь",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.text }}",
+        "options": {
+          "responseCode": "={{ $json.code }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "5d1c7a40-8e2b-4c93-a1f6-3b9e0d4a7006",
+      "name": "Віддати текст",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Запит з id": {
+      "main": [
+        [
+          {
+            "node": "Перевірка id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Перевірка id": {
+      "main": [
+        [
+          {
+            "node": "Id правильний?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Id правильний?": {
+      "main": [
+        [
+          {
+            "node": "Звернення з дзвінками",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Відповідь",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Звернення з дзвінками": {
+      "main": [
+        [
+          {
+            "node": "Відповідь",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Відповідь": {
+      "main": [
+        [
+          {
+            "node": "Віддати текст",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

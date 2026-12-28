@@ -333,6 +333,29 @@ describe('ProcessingService queue (TEL-4.2)', () => {
       expect(await statusOf('resting')).toBe(ProcStatus.TRANSCRIBED);
     });
 
+    it('fails a call after the third LLM failure and keeps its transcript (D-19)', async () => {
+      const call = await ready('broken', new Date('2026-01-15T09:00:00Z'));
+      llm.analyzeCall.mockRejectedValue(new ProcessingError('invalid answer'));
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await service.tick();
+        // the pause between attempts is not what is tested here
+        await db.prisma.call.update({
+          where: { id: call.id },
+          data: { nextAttemptAt: null },
+        });
+      }
+
+      expect(await statusOf('broken')).toBe(ProcStatus.FAILED);
+      const stored = await db.prisma.call.findUniqueOrThrow({
+        where: { id: call.id },
+        include: { transcript: true },
+      });
+      expect(stored.attempts).toBe(3);
+      expect(stored.transcript?.text).toBeTruthy();
+      expect(llm.analyzeCall).toHaveBeenCalledTimes(3);
+    });
+
     it('lets a later call go when the earlier one has failed', async () => {
       await insert('earlier', new Date('2026-01-15T09:00:00Z'), {
         procStatus: ProcStatus.FAILED,

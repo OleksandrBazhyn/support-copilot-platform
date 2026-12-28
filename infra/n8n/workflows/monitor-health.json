@@ -1,21 +1,25 @@
 {
+  "id": "hEQZlF8DhtbPDRiL",
   "name": "Моніторинг сервісів → Telegram",
+  "active": true,
   "nodes": [
     {
       "parameters": {
         "rule": {
           "interval": [
             {
-              "field": "minutes",
-              "minutesInterval": 5
+              "field": "minutes"
             }
           ]
         }
       },
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
-      "position": [0, 0],
-      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2001",
+      "position": [
+        0,
+        0
+      ],
+      "id": "0b30bf7e-2d89-4f38-9924-f9c5adee9bbb",
       "name": "Кожні 5 хв"
     },
     {
@@ -24,27 +28,33 @@
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [224, 0],
-      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2002",
+      "position": [
+        224,
+        0
+      ],
+      "id": "a2cf5a17-f943-4e7c-91b8-42681d270bd3",
       "name": "Сервіси"
     },
     {
       "parameters": {
         "url": "={{ $json.url }}",
         "options": {
-          "timeout": 5000,
           "response": {
             "response": {
               "fullResponse": true,
               "neverError": true
             }
-          }
+          },
+          "timeout": 5000
         }
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [448, 0],
-      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2003",
+      "position": [
+        448,
+        0
+      ],
+      "id": "97e94cd4-1f50-47d5-9385-e44643ed1758",
       "name": "Опитати /health",
       "onError": "continueRegularOutput"
     },
@@ -54,8 +64,11 @@
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [672, 0],
-      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2004",
+      "position": [
+        672,
+        0
+      ],
+      "id": "98c82ecb-a2dc-4ead-bf45-694a7a414345",
       "name": "Зміни стану"
     },
     {
@@ -68,9 +81,13 @@
       },
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
-      "position": [896, 0],
-      "id": "7b3a9d52-4c1e-4f87-a6d0-5e2f8c1b2005",
+      "position": [
+        896,
+        0
+      ],
+      "id": "8a616fde-7829-4a74-a073-282a4291dca7",
       "name": "Сповістити в Telegram",
+      "webhookId": "4ec686de-5ab1-4cee-8f0b-ec4fe162435d",
       "credentials": {
         "telegramApi": {
           "name": "Telegram account"
@@ -78,7 +95,6 @@
       }
     }
   ],
-  "pinData": {},
   "connections": {
     "Кожні 5 хв": {
       "main": [
@@ -125,13 +141,16 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "EhNB5uzKOvQV1x0K",
     "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
     "saveDataSuccessExecution": "none"
-  },
-  "meta": {
-    "templateCredsSetupCompleted": true
   },
   "tags": []
 }

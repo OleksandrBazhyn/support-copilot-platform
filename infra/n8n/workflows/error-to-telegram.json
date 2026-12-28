@@ -1,12 +1,17 @@
 {
+  "id": "EhNB5uzKOvQV1x0K",
   "name": "Сповіщення про збої → Telegram",
+  "active": true,
   "nodes": [
     {
       "parameters": {},
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
-      "position": [0, 0],
-      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1001",
+      "position": [
+        0,
+        0
+      ],
+      "id": "aa66e7ac-4ec0-45ab-b598-d0850b94f875",
       "name": "Збій workflow"
     },
     {
@@ -15,8 +20,11 @@
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [224, 0],
-      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1002",
+      "position": [
+        224,
+        0
+      ],
+      "id": "1e39d394-0596-43f7-9d93-30c800eece84",
       "name": "Текст сповіщення"
     },
     {
@@ -29,9 +37,13 @@
       },
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
-      "position": [448, 0],
-      "id": "2c1f6e84-7a53-4f0a-9d21-0b6c3e5a1003",
+      "position": [
+        448,
+        0
+      ],
+      "id": "dc8fcaef-7f29-4c71-85cf-d88d93b70c13",
       "name": "Сповістити в Telegram",
+      "webhookId": "3fbf2de6-96fb-4d8b-9f88-11507dd0e010",
       "credentials": {
         "telegramApi": {
           "name": "Telegram account"
@@ -39,7 +51,6 @@
       }
     }
   ],
-  "pinData": {},
   "connections": {
     "Збій workflow": {
       "main": [
@@ -64,10 +75,14 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
     "timezone": "Europe/Kyiv",
-    "saveDataSuccessExecution": "none"
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
   },
   "meta": {
     "templateCredsSetupCompleted": true

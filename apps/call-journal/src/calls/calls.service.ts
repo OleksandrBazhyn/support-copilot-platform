@@ -25,7 +25,7 @@ export type NewCall = Pick<
   | 'error'
 >;
 
-const STALE_AFTER_MS = 10 * 60 * 1000;
+export const STALE_AFTER_MS = 10 * 60 * 1000;
 const RETRY_STEP_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const UNAVAILABLE_PAUSE_MS = 60 * 1000;
@@ -55,7 +55,20 @@ export class CallsService {
   // two simultaneous webhooks cannot both pass it.
   async createIfNew(call: NewCall): Promise<boolean> {
     try {
-      await this.prisma.call.create({ data: call });
+      // D-86: the receipt is the first event of the call, in the same write
+      await this.prisma.call.create({
+        data: {
+          ...call,
+          events: {
+            create: {
+              fromStatus: null,
+              toStatus: call.procStatus ?? ProcStatus.PENDING,
+              attempt: 0,
+              detail: typeof call.error === 'string' ? call.error : null,
+            },
+          },
+        },
+      });
       return true;
     } catch (error) {
       const code = errorCode(error);
@@ -90,11 +103,8 @@ export class CallsService {
       processingStartedAt: now,
     };
     // conditional on `pending`: whoever claimed it between the two queries wins
-    const { count } = await this.prisma.call.updateMany({
-      where: { id: call.id, ...pending },
-      data: claim,
-    });
-    return count === 1 ? { ...call, ...claim } : null;
+    const won = await this.claim(call, { id: call.id, ...pending }, claim);
+    return won ? { ...call, ...claim } : null;
   }
 
   // Takes the oldest due transcribed call that no earlier call of the same
@@ -141,11 +151,8 @@ export class CallsService {
       processingStartedAt: now,
     };
     // conditional on `transcribed`: whoever claimed it between the two queries wins
-    const { count } = await this.prisma.call.updateMany({
-      where: { id: call.id, ...waiting },
-      data: claim,
-    });
-    return count === 1
+    const won = await this.claim(call, { id: call.id, ...waiting }, claim);
+    return won
       ? { call: { ...call, ...claim }, text: transcript?.text ?? null }
       : null;
   }
@@ -281,21 +288,73 @@ export class CallsService {
     });
   }
 
+  // The claim of a call by the worker and its event, together (D-86): only the
+  // caller whose conditional update changed the row writes the event.
+  private claim(
+    call: Call,
+    where: Prisma.CallWhereInput,
+    data: Prisma.CallUpdateManyMutationInput & { procStatus: ProcStatus },
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.call.updateMany({ where, data });
+      if (count !== 1) return false;
+      await tx.callEvent.create({
+        data: {
+          callId: call.id,
+          fromStatus: call.procStatus,
+          toStatus: data.procStatus,
+          attempt: call.attempts,
+        },
+      });
+      return true;
+    });
+  }
+
   // Conditional on the status and the claim time the caller was given: a call
-  // that was released and claimed again is not ours to change (D-19).
+  // that was released and claimed again is not ours to change (D-19). The change
+  // and its event (D-86) are one transaction: inside the caller's `db`, or in a
+  // new one. A late result changes nothing and leaves no event.
   private async transition(
     call: Call,
     data: Prisma.CallUpdateManyMutationInput,
-    db: Prisma.TransactionClient = this.prisma,
+    db?: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const { count } = await db.call.updateMany({
-      where: {
-        id: call.id,
-        procStatus: call.procStatus,
-        processingStartedAt: call.processingStartedAt,
-      },
-      data,
+    const run = async (tx: Prisma.TransactionClient) => {
+      const { count } = await tx.call.updateMany({
+        where: {
+          id: call.id,
+          procStatus: call.procStatus,
+          processingStartedAt: call.processingStartedAt,
+        },
+        data,
+      });
+      if (count !== 1) return false;
+      await tx.callEvent.create({
+        data: {
+          callId: call.id,
+          fromStatus: call.procStatus,
+          toStatus:
+            (data.procStatus as ProcStatus | undefined) ?? call.procStatus,
+          attempt: (data.attempts as number | undefined) ?? call.attempts,
+          // the reason is the same safe text the call keeps in `error`
+          detail:
+            typeof data.error === 'string'
+              ? data.error
+              : data.hasContent === false
+                ? 'no content'
+                : null,
+        },
+      });
+      return true;
+    };
+    return db ? run(db) : this.prisma.$transaction(run);
+  }
+
+  // D-86: events older than `days` days are deleted; returns how many
+  async purgeEvents(days: number, now = new Date()): Promise<number> {
+    const { count } = await this.prisma.callEvent.deleteMany({
+      where: { at: { lt: new Date(now.getTime() - days * 86_400_000) } },
     });
-    return count === 1;
+    return count;
   }
 }

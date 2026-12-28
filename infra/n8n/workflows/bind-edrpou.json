@@ -1,5 +1,7 @@
 {
+  "id": "iZR6pqmvmH6G3lML",
   "name": "Прив'язка ЄДРПОУ до звернень",
+  "active": true,
   "nodes": [
     {
       "parameters": {
@@ -14,7 +16,10 @@
       },
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
-      "position": [592, 352],
+      "position": [
+        592,
+        352
+      ],
       "id": "d112455d-f976-4d60-a80d-02a16caa4746",
       "name": "Кожні 15 хв"
     },
@@ -40,7 +45,10 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [816, 432],
+      "position": [
+        816,
+        432
+      ],
       "id": "57ae697e-9f47-439b-97ed-35788763c629",
       "name": "Звернення без ЄДРПОУ",
       "credentials": {
@@ -61,15 +69,17 @@
         "options": {
           "batching": {
             "batch": {
-              "batchSize": 1,
-              "batchInterval": 1000
+              "batchSize": 1
             }
           }
         }
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [1040, 432],
+      "position": [
+        1040,
+        432
+      ],
       "id": "d163c53c-f8ce-4414-bf9a-481f9ec652d0",
       "name": "Компанії за телефоном",
       "credentials": {
@@ -86,7 +96,10 @@
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1264, 432],
+      "position": [
+        1264,
+        432
+      ],
       "id": "3a57664d-1077-497e-8e60-8ef2b9f094e0",
       "name": "Обрати компанію"
     },
@@ -117,7 +130,10 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [1488, 432],
+      "position": [
+        1488,
+        432
+      ],
       "id": "df3a349f-7625-4273-a143-e7b79278c9b5",
       "name": "Є код?"
     },
@@ -143,7 +159,10 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [1712, 432],
+      "position": [
+        1712,
+        432
+      ],
       "id": "3cb068c2-a4bd-439d-a33c-5e8099811e12",
       "name": "Записати ЄДРПОУ у звернення",
       "credentials": {
@@ -154,7 +173,6 @@
       "onError": "continueRegularOutput"
     }
   ],
-  "pinData": {},
   "connections": {
     "Кожні 15 хв": {
       "main": [
@@ -212,13 +230,18 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "EhNB5uzKOvQV1x0K",
+    "timezone": "Europe/Kyiv",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
   },
   "meta": {
     "templateCredsSetupCompleted": true
   },
-  "nodeGroups": [],
   "tags": []
 }

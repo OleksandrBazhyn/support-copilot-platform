@@ -1,5 +1,7 @@
 {
-  "name": "Години й дзвінки → таблиця звітності",
+  "id": "8kmCrIWLiNgS2J9X",
+  "name": "Звітність по дням Богдана",
+  "active": true,
   "nodes": [
     {
       "parameters": {
@@ -14,7 +16,10 @@
       },
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
-      "position": [-272, 48],
+      "position": [
+        -272,
+        48
+      ],
       "id": "0cc83b47-9eb7-46b1-aafc-a010b841ccac",
       "name": "Schedule Trigger"
     },
@@ -22,7 +27,10 @@
       "parameters": {},
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
-      "position": [-272, 208],
+      "position": [
+        -272,
+        208
+      ],
       "id": "5d12b35e-7f0c-45c2-9c94-dc187b0a979c",
       "name": "When clicking ‘Execute workflow’"
     },
@@ -48,7 +56,10 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [48, 208],
+      "position": [
+        48,
+        208
+      ],
       "id": "e443b7ad-8433-4905-8e42-9fbff98601dd",
       "name": "HTTP Request",
       "credentials": {
@@ -64,7 +75,10 @@
       },
       "type": "n8n-nodes-base.aggregate",
       "typeVersion": 1,
-      "position": [272, 32],
+      "position": [
+        272,
+        32
+      ],
       "id": "07453215-b967-4b77-8d97-2412f2eccaf7",
       "name": "Aggregate"
     },
@@ -76,7 +90,10 @@
       },
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
-      "position": [288, -128],
+      "position": [
+        288,
+        -128
+      ],
       "id": "4b847fcd-44c0-4173-8966-014999189ba8",
       "name": "Edit Fields"
     },
@@ -107,7 +124,10 @@
       },
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
-      "position": [272, 208],
+      "position": [
+        272,
+        208
+      ],
       "id": "08c652a9-ff52-43dd-a1a2-8a2b7157f5b9",
       "name": "З дня запровадження системи"
     },
@@ -129,7 +149,10 @@
       },
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [576, 192],
+      "position": [
+        576,
+        192
+      ],
       "id": "8063f2cc-8540-4949-8e2c-b277d56cbec5",
       "name": "HTTP Request1",
       "credentials": {
@@ -154,7 +177,10 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [48, 32],
+      "position": [
+        48,
+        32
+      ],
       "id": "154c7ea5-d030-487b-a773-2202f3ba8301",
       "name": "Зчитати виконані послуги",
       "alwaysOutputData": true,
@@ -188,7 +214,10 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [720, 32],
+      "position": [
+        720,
+        32
+      ],
       "id": "3360f5cd-31b6-41b9-8142-05c7c146f094",
       "name": "Прочитати рядок дня",
       "alwaysOutputData": true,
@@ -219,7 +248,9 @@
             "WH": "={{ ($('Прочитати рядок дня').first().json.WH ?? '') !== '' ? $('Прочитати рядок дня').first().json.WH : Math.max(0, 8 - $('Зчитати відсутність').all().filter(i => i.json['Дата'] === $now.toFormat('dd.MM.yyyy') && i.json['Без вирахування'] === 'Ні').reduce((sum, i) => sum + (Number(String(i.json['Годин']).replace(',', '.')) || 0), 0)) }}",
             "Виконано завдань": "={{ $('Edit Fields').first().json.tasks || $('Прочитати рядок дня').first().json['Виконано завдань'] || '' }}"
           },
-          "matchingColumns": ["Дата"],
+          "matchingColumns": [
+            "Дата"
+          ],
           "schema": [
             {
               "id": "Total ",
@@ -347,7 +378,10 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [896, 16],
+      "position": [
+        896,
+        16
+      ],
       "id": "514bad86-0dd2-41a9-97b9-bc045827f755",
       "name": "Записати відпрацьовані години та виконані завдання",
       "credentials": {
@@ -377,7 +411,9 @@
             "Закрито технічних зверень": "={{ $('З дня запровадження системи').item.json.technicalTickets }}",
             "Виписано рахунків": "={{ $json.count || '' }}"
           },
-          "matchingColumns": ["Дата"],
+          "matchingColumns": [
+            "Дата"
+          ],
           "schema": [
             {
               "id": "Total ",
@@ -505,7 +541,10 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [896, 240],
+      "position": [
+        896,
+        240
+      ],
       "id": "c97f93b3-b08b-4f3c-af2c-6fefded448fe",
       "name": "дзвінки й технічні (вчора і сьогодні)",
       "credentials": {
@@ -531,7 +570,10 @@
       },
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.7,
-      "position": [512, 32],
+      "position": [
+        512,
+        32
+      ],
       "id": "12b42e25-35e3-427f-bc5b-4632eb497da8",
       "name": "Зчитати відсутність",
       "alwaysOutputData": true,
@@ -542,7 +584,6 @@
       }
     }
   ],
-  "pinData": {},
   "connections": {
     "Schedule Trigger": {
       "main": [
@@ -665,6 +706,7 @@
       ]
     }
   },
+  "pinData": {},
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
@@ -672,11 +714,11 @@
     "timezone": "Europe/Kyiv",
     "callerPolicy": "workflowsFromSameOwner",
     "availableInMCP": false,
-    "saveDataSuccessExecution": "none"
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "EhNB5uzKOvQV1x0K"
   },
   "meta": {
     "templateCredsSetupCompleted": true
   },
-  "nodeGroups": [],
   "tags": []
 }
