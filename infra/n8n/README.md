@@ -1,106 +1,106 @@
 # n8n
 
-Автоматизації поверх `call-journal`. n8n працює в compose (`infra/docker-compose.yaml`), версія образу закріплена; інтерфейс лише на `http://localhost:5678` (не в інтернеті). Дані n8n (підключення, виконання) лежать у volume `n8n-data`.
+Automations on top of `call-journal`. n8n runs in compose (`infra/docker-compose.yaml`), the image version is pinned; the UI is available only at `http://localhost:5678` (not on the internet). n8n data (connections, executions) lives in the `n8n-data` volume.
 
-Workflow-и лежать у git у `workflows/` (D-14): це JSON без секретів, посилань на таблиці й внутрішніх ID підключень.
+Workflows are kept in git in `workflows/` (D-14): they are JSON without secrets, spreadsheet links or internal connection IDs.
 
-## Звернення для ШІ (`ticket-context`, D-88)
+## Ticket for AI (`ticket-context`, D-88)
 
-Дає текст звернення з усіма дзвінками, підсумками й транскрипціями, щоб вставити в чат ШІ, коли не знаєте, як розв'язати задачу.
+Produces the text of a ticket with all its calls, summaries and transcripts, to paste into an AI chat when you do not know how to solve a task.
 
-- Відкрийте в браузері `http://127.0.0.1:5678/webhook/ticket-context?id=12` (`12` — номер звернення з таблиці або `GET /api/tickets`) або `curl "http://127.0.0.1:5678/webhook/ticket-context?id=12"`. Відповідь — готовий текст (markdown), його можна копіювати цілком.
-- Телефон у тексті прихований (`…0001`). Повний: `&phone=full`.
-- Workflow бере дані з `GET /api/tickets/:id/context` у `call-journal` (підключення **Header Auth account CallJournal**). Помилки пояснює текстом: немає звернення (404), невірний id (400), ключ відхилено або `call-journal` не відповів (502).
-- **Налаштування:** імпортуйте файл, виберіть підключення у вузлі «Звернення з дзвінками», **опублікуйте** workflow (адреса `/webhook/…` працює лише для опублікованого; адреса `/webhook-test/…` — для кнопки «Execute workflow»).
-- **Безпека:** у workflow немає автентифікації, його захищає лише те, що n8n слухає `127.0.0.1:5678`, а тунель `cloudflared` відкриває назовні тільки `/webhook/*` `call-journal`. Не відкривайте порт 5678 назовні. Виконання workflow не зберігаються (`saveData…: none`), бо там транскрипції.
+- Open `http://127.0.0.1:5678/webhook/ticket-context?id=12` in a browser (`12` is the ticket number from the table or from `GET /api/tickets`) or run `curl "http://127.0.0.1:5678/webhook/ticket-context?id=12"`. The response is ready-made text (markdown) that can be copied as a whole.
+- The phone in the text is masked (`…0001`). The full one: `&phone=full`.
+- The workflow takes its data from `GET /api/tickets/:id/context` in `call-journal` (connection **Header Auth account CallJournal**). Errors are explained in text: no such ticket (404), invalid id (400), key rejected or `call-journal` did not respond (502).
+- **Setup:** import the file, choose the connection in the "Звернення з дзвінками" node, **publish** the workflow (the `/webhook/…` address works only for a published workflow; the `/webhook-test/…` address is for the "Execute workflow" button).
+- **Security:** the workflow has no authentication; it is protected only by the fact that n8n listens on `127.0.0.1:5678` and the `cloudflared` tunnel exposes only the `/webhook/*` of `call-journal`. Do not expose port 5678 to the outside. Workflow executions are not stored (`saveData…: none`), because they contain transcripts.
 
-## Зберегти й відновити workflow (`npm run n8n:export`, `npm run n8n:import`)
+## Save and restore workflows (`npm run n8n:export`, `npm run n8n:import`)
 
-D-87. Workflow живуть у томі `n8n-data`; у git вони потрапляють через скрипт `infra/n8n/sync.mjs`, а не вручну.
+D-87. Workflows live in the `n8n-data` volume; they get into git through the script `infra/n8n/sync.mjs`, not by hand.
 
-**Один раз:** скопіюйте `infra/n8n/local.example.json` у `infra/n8n/local.json` (його немає в git, `.gitignore`) і впишіть справжні значення: посилання на таблиці, `id` чату Telegram, прізвище відповідального. Це те, що в файлах замінено заглушками `REPLACE_WITH_…`.
+**Once:** copy `infra/n8n/local.example.json` to `infra/n8n/local.json` (it is not in git, `.gitignore`) and fill in the real values: spreadsheet links, the Telegram chat `id`, the responsible person's surname. These are what the `REPLACE_WITH_…` placeholders stand for in the files.
 
-**Зберегти те, що є в n8n:** `npm run n8n:export` (n8n має працювати в compose).
-1. Скрипт просить n8n експортувати всі workflow (`n8n export:workflow --all --separate`) у тимчасову папку контейнера й копіює її у тимчасову папку ПК поза репозиторієм.
-2. Кожен workflow очищується: без `instanceId`, дат, версій, власників, закріплених даних, `id` підключень (лишається їхня назва); значення з `local.json` замінюються заглушками. `id` workflow і прапорець `active` (опубліковано) лишаються: за ними імпорт оновлює, а не дублює, і знову публікує.
-3. Перевірка перед записом: якщо в якомусь файлі лишилось посилання на Google-таблицю, якої немає в `local.json`, чат Telegram, схоже на телефон, пошту чи токен, **нічого не записується**, а скрипт називає workflow і місце (без значення). Додайте значення в `local.json` і запустіть знову.
-4. Сирий експорт (з реальними посиланнями) стирається одразу, у репозиторій потрапляють лише очищені файли. Новий workflow дістає ім'я з назви, наявний впізнається за `id` або за назвами вузлів. У git нічого не комітиться саме: перегляньте `git diff` і закомітьте як завжди (PR).
+**Save what is in n8n:** `npm run n8n:export` (n8n must be running in compose).
+1. The script asks n8n to export all workflows (`n8n export:workflow --all --separate`) into a temporary folder in the container and copies it into a temporary folder on the PC outside the repository.
+2. Each workflow is sanitized: no `instanceId`, dates, versions, owners, pinned data, or connection `id` values (their name stays); values from `local.json` are replaced with placeholders. The workflow `id` and the `active` flag (published) stay: the import uses them to update rather than duplicate, and to publish again.
+3. A check before writing: if any file still contains a link to a Google spreadsheet that is not in `local.json`, a Telegram chat, or something that looks like a phone, an email or a token, **nothing is written**, and the script names the workflow and the place (without the value). Add the value to `local.json` and run again.
+4. The raw export (with real links) is erased immediately, and only sanitized files reach the repository. A new workflow gets its file name from its title, an existing one is recognized by `id` or by node names. The script does not commit anything itself: review `git diff` and commit as usual (a PR).
 
-**Відновити на іншій машині:** `npm run compose -- up -d n8n`, створіть у n8n підключення (**Header Auth account CallJournal**, **Header Auth account Uspacy**, **Google Sheets account**, **Telegram account**: секрети в git не зберігаються), потім `npm run n8n:import`. Скрипт підставляє значення з `local.json`, імпортує файли (`n8n import:workflow --separate --activeState=fromJson`) і публікує ті, що були опубліковані. `npm run n8n:import -- --dry-run` лише перелічує заглушки без значення.
+**Restore on another machine:** `npm run compose -- up -d n8n`, create the connections in n8n (**Header Auth account CallJournal**, **Header Auth account Uspacy**, **Google Sheets account**, **Telegram account**: secrets are not stored in git), then `npm run n8n:import`. The script substitutes values from `local.json`, imports the files (`n8n import:workflow --separate --activeState=fromJson`) and publishes those that were published. `npm run n8n:import -- --dry-run` only lists placeholders that have no value.
 
-**Значення за замовчуванням n8n у файлах не пише:** `batchInterval` (типово 1000 мс), `minutesInterval` (типово 5) тощо; семантика та сама, тести це враховують. Дата запуску запису в CRM (`REPLACE_WITH_START_DATE` у `crm-notes`) теж береться з `local.json` (ключ `REPLACE_WITH_START_DATE`), інакше експорт записав би її в git, а імпорт без неї не писав би нічого.
+**n8n defaults are not written to the files:** `batchInterval` (1000 ms by default), `minutesInterval` (5 by default), etc.; the semantics are the same, and the tests take this into account. The start date of CRM writing (`REPLACE_WITH_START_DATE` in `crm-notes`) is also taken from `local.json` (the key `REPLACE_WITH_START_DATE`), otherwise the export would write it into git, and an import without it would write nothing.
 
-**Не перевірено на вашому n8n:** чи підхопить імпорт підключення за назвою. Якщо ні, виберіть їх у вузлах один раз. Файли без поля `id` (усі, що експортовано до цього скрипта) імпорт створив би знову: спершу зробіть `npm run n8n:export`, щоб `id` з'явилися.
+**Not verified on your n8n:** whether the import picks up connections by name. If not, choose them in the nodes once. Files without an `id` field (all those exported before this script) would be created anew by the import: run `npm run n8n:export` first so that the `id` values appear.
 
-**CI не пускає чутливе в git.** `npm run n8n:check` (крок у `.github/workflows/ci.yml` і тест у `n8n-workflows.spec.ts`) перевіряє кожен файл у `workflows/`: посилання на Google-таблицю, чат Telegram не заглушка, схоже на телефон, пошту чи токен (довгий рядок із цифрами), `instanceId`, `id` підключень, закріплені дані; і що `infra/n8n/local.json` не в git. Перевіряє й приклади, які ви кладете у `workflows/`. Червоний CI називає файл і місце, значення не показує. CI не може сам синхронізувати n8n: він працює на вашому ПК (`127.0.0.1`), тож експорт запускаєте ви (нижче).
+**CI does not let anything sensitive into git.** `npm run n8n:check` (a step in `.github/workflows/ci.yml` and a test in `n8n-workflows.spec.ts`) checks every file in `workflows/`: a link to a Google spreadsheet, a Telegram chat that is not a placeholder, something that looks like a phone, an email or a token (a long string with digits), `instanceId`, connection `id` values, pinned data; and that `infra/n8n/local.json` is not in git. It also checks the examples you put into `workflows/`. A red CI names the file and the place and does not show the value. CI cannot synchronize n8n itself: n8n runs on your PC (`127.0.0.1`), so you run the export (below).
 
-**Автоматично:** скрипт нічого не комітить сам. Щоб файли оновлювались без вашої участі, запускайте `npm run n8n:export` за розкладом (cron / systemd timer) і дивіться `git diff` перед комітом.
+**Automatically:** the script commits nothing itself. To keep the files up to date without your involvement, run `npm run n8n:export` on a schedule (cron / systemd timer) and look at `git diff` before committing.
 
-## Журнал звернень → Google Sheets (`workflows/journal-to-sheet.json`)
+## Ticket journal -> Google Sheets (`workflows/journal-to-sheet.json`)
 
-У робочі дні (пн–пт) з 9:00 до 19:50 за Києвом, кожні 10 хвилин (cron `*/10 9-19 * * 1-5`, зона workflow `Europe/Kyiv`), бере `GET http://call-journal:3000/api/tickets?updatedSince=<3 доби тому>` (ключ `X-API-Key`; три доби, щоб у понеділок підхопити зміни за вихідні), відкидає звернення, відкриті до 21.12.2026, і для кожного пише рядок в аркуш «ЖУРНАЛ ЗВЕРНЕНЬ» таблиці власника: оновлює свій рядок за колонкою `id` або додає новий під останнім заповненим.
+On working days (Mon-Fri) from 9:00 to 19:50 Kyiv time, every 10 minutes (cron `*/10 9-19 * * 1-5`, workflow zone `Europe/Kyiv`), it calls `GET http://call-journal:3000/api/tickets?updatedSince=<3 days ago>` (key `X-API-Key`; three days, so that on Monday it picks up the changes from the weekend), drops tickets opened before 21.12.2026, and for each one writes a row to the "ЖУРНАЛ ЗВЕРНЕНЬ" (ticket journal) sheet of the operator's spreadsheet: it updates its own row by the `id` column or adds a new one below the last filled row.
 
-| Колонка таблиці | З відповіді API |
+| Spreadsheet column | From the API response |
 | --- | --- |
-| Дата | `openedAt`, `дд.мм.рррр`, Київ |
-| Канал | `UniTalk` |
-| Від кого | `edrpou` (порожньо, якщо немає) |
-| Суть звернення | `summary` |
-| Контакт | `contact` |
-| Статус | `DONE` → Вирішено, `TASK_ASSIGNED` → Ескальовано, `IN_PROGRESS` → В роботі |
-| Тип звернення | `requestType` |
-| Продукти | `products` через кому |
-| Технічне | `isTechnical`: так / ні |
-| Закрито | `closedAt`, `дд.мм.рррр` |
-| Останній дзвінок | `lastCallAt`, `дд.мм.рррр` |
-| `id` | `id` звернення (ключ рядка) |
-| Коментар | **не пишеться**: його веде власник вручну |
+| Дата (Date) | `openedAt`, `dd.mm.yyyy`, Kyiv |
+| Канал (Channel) | `UniTalk` |
+| Від кого (From whom) | `edrpou` (empty if there is none) |
+| Суть звернення (Substance of the ticket) | `summary` |
+| Контакт (Contact) | `contact` |
+| Статус (Status) | `DONE` -> Вирішено (resolved), `TASK_ASSIGNED` -> Ескальовано (escalated), `IN_PROGRESS` -> В роботі (in progress) |
+| Тип звернення (Ticket type) | `requestType` |
+| Продукти (Products) | `products`, comma-separated |
+| Технічне (Technical) | `isTechnical`: так / ні (yes / no) |
+| Закрито (Closed) | `closedAt`, `dd.mm.yyyy` |
+| Останній дзвінок (Last call) | `lastCallAt`, `dd.mm.yyyy` |
+| `id` | the ticket `id` (the row key) |
+| Коментар (Comment) | **not written**: the operator keeps it by hand |
 
-Правила: записи власника (рядки без `id`) workflow не чіпає; колонку «Коментар» не змінює (перевірено 22.12.2026: допис лишається після запуску).
+Rules: the operator's own entries (rows without an `id`) are not touched by the workflow; the "Коментар" column is not changed (verified on 22.12.2026: a note stays after a run).
 
-### Спільна таблиця (друга гілка того ж workflow)
+### Shared spreadsheet (the second branch of the same workflow)
 
-Технічні звернення (вузол «Технічне?») пишуться в аркуш місяця спільної таблиці («Грудень Тех Підтр наші» тощо; назву дає вираз за `openedAt`). Ключ рядка — прихована колонка `id`; ручні рядки колег не чіпаються. Колонки: Дата звернення, ЄДРПОУ/ІПН, Суть звернення, Контакт, Тип звернення (= `products` через кому), Відповідальний (значення з `REPLACE_WITH_RESPONSIBLE`), Статус (Завершено / В роботі / Поставлено задачу), Дата закриття. «Компанія», «Ліцензії», «Примітка» не пишуться.
+Technical tickets (the "Технічне?" node) are written to the month's sheet of the shared spreadsheet ("Грудень Тех Підтр наші", etc.; the name comes from an expression based on `openedAt`). The row key is the hidden `id` column; colleagues' manual rows are not touched. Columns: Дата звернення (ticket date), ЄДРПОУ/ІПН (EDRPOU/tax number), Суть звернення (substance), Контакт (contact), Тип звернення (ticket type, = `products` comma-separated), Відповідальний (responsible, the value from `REPLACE_WITH_RESPONSIBLE`), Статус (Завершено / В роботі / Поставлено задачу: completed / in progress / task assigned), Дата закриття (closing date). "Компанія" (company), "Ліцензії" (licenses) and "Примітка" (remark) are not written.
 
-Умови: аркуш нового місяця створити заздалегідь копією попереднього (з колонкою `id`); рядки під даними без `-` у «Відповідальний» і «Статус». Вузол має On Error → Continue (using error output), збій спільної таблиці не зупиняє журнал.
+Conditions: create the new month's sheet in advance as a copy of the previous one (with the `id` column); rows below the data have no `-` in "Відповідальний" and "Статус". The node has On Error -> Continue (using error output), so a failure of the shared spreadsheet does not stop the journal.
 
-### Імпорт
-1. У n8n: Workflows → меню → **Import from file** → `journal-to-sheet.json`.
-2. Підключення (credentials), їх імена в файлі: **Header Auth account CallJournal** (`Name` = `X-API-Key`, `Value` = `N8N_API_KEY` з `apps/call-journal/.env`) і **Google Sheets account** (Google OAuth2, обліковий запис із доступом «Редактор» до таблиць). Після імпорту виберіть їх у вузлах: ID підключень у файл не потрапляють. Ключі лише в n8n, не в git.
-3. У вузлах Google Sheets замініть `REPLACE_WITH_SPREADSHEET_URL` (журнал) і `REPLACE_WITH_SHARED_SPREADSHEET_URL` (спільна таблиця) на посилання на таблиці (режим By URL), а `REPLACE_WITH_RESPONSIBLE` у вузлі «Звернення техпідтримка» — на прізвище зі списку «Відповідальний».
-4. Опублікуйте workflow (Publish), інакше розклад не працює.
+### Import
+1. In n8n: Workflows -> menu -> **Import from file** -> `journal-to-sheet.json`.
+2. Connections (credentials), their names in the file: **Header Auth account CallJournal** (`Name` = `X-API-Key`, `Value` = `N8N_API_KEY` from `apps/call-journal/.env`) and **Google Sheets account** (Google OAuth2, an account with "Editor" access to the spreadsheets). After the import, choose them in the nodes: connection IDs do not get into the file. The keys live only in n8n, not in git.
+3. In the Google Sheets nodes replace `REPLACE_WITH_SPREADSHEET_URL` (journal) and `REPLACE_WITH_SHARED_SPREADSHEET_URL` (shared spreadsheet) with the spreadsheet links (By URL mode), and `REPLACE_WITH_RESPONSIBLE` in the "Звернення техпідтримка" node with a surname from the "Відповідальний" list.
+4. Publish the workflow (Publish), otherwise the schedule does not work.
 
-## Прив'язка ЄДРПОУ до звернень (`workflows/bind-edrpou.json`)
+## Binding EDRPOU to tickets (`workflows/bind-edrpou.json`)
 
-У робочі дні з 9:00 до 19:45 за Києвом, кожні 15 хвилин (cron `*/15 9-19 * * 1-5`), бере `GET http://call-journal:3000/api/tickets?withoutEdrpou=true&updatedSince=<7 діб тому>` і для кожного звернення без коду питає шлюз `POST /companies-by-phone` (D-61) за `contact`. Береться **перша компанія, що має код** (у порядку відповіді шлюзу: спершу компанії контактів); коли компанія одна, то вона. Код і назва йдуть у звернення через `PATCH /api/tickets/:id?ifNoEdrpou=true` (`edrpou`, `companyTitle`; D-69): якщо власник чи модель встигли поставити код, відповідь 409 і код не змінюється. Пошуки йдуть по одному, раз на секунду. Далі звернення потрапить у таблицю з кодом.
+On working days from 9:00 to 19:45 Kyiv time, every 15 minutes (cron `*/15 9-19 * * 1-5`), it calls `GET http://call-journal:3000/api/tickets?withoutEdrpou=true&updatedSince=<7 days ago>` and for each ticket without a code asks the gateway `POST /companies-by-phone` (D-61) by `contact`. It takes **the first company that has a code** (in the order of the gateway response: first the companies of contacts); when there is one company, that one. The code and the name go into the ticket through `PATCH /api/tickets/:id?ifNoEdrpou=true` (`edrpou`, `companyTitle`; D-69): if the operator or the model managed to set a code, the response is 409 and the code does not change. Searches go one at a time, once per second. After that the ticket gets into the spreadsheet with the code.
 
-Правила (D-78):
-- Код, який уже поставила модель (D-62) чи власник, не чіпається: у вибірку потрапляють лише звернення без коду.
-- Немає компанії з кодом (лише контакт чи лід, `edrpou: null`) — нічого не пишемо; наступний запуск спробує знову, поки звернення оновлювалось не раніше ніж 7 діб тому. Після цього звернення лишається без коду (видно в таблиці порожнім «Від кого»); сповіщення про це буде з N8N-1 і Telegram.
-- Збій пошуку чи запису по одному звернення (вузли продовжують роботу) не зупиняє решту. Поки немає сповіщень (N8N-1), збій шлюзу не видно: звернення просто лишаються без коду й пробуються знову через 15 хвилин (вузол «Обрати компанію» позначає такий випадок `failed: true`).
-- Дублі компаній за телефоном не фіксуються (N8N-6 стосується лише дублів за ЄДРПОУ).
-- Виконання не зберігаються (`saveDataSuccessExecution: none`), бо там телефони.
+Rules (D-78):
+- A code already set by the model (D-62) or by the operator is not touched: only tickets without a code are selected.
+- No company with a code (only a contact or a lead, `edrpou: null`) — nothing is written; the next run tries again while the ticket was updated no more than 7 days ago. After that the ticket stays without a code (visible in the spreadsheet as an empty "Від кого"); there is no notification about this yet.
+- A failure of the search or the write for one ticket (the nodes continue) does not stop the rest. While there are no notifications, a gateway failure is not visible: tickets simply stay without a code and are retried after 15 minutes (the "Обрати компанію" node marks such a case with `failed: true`).
+- Duplicate companies by phone are not recorded; only duplicates by EDRPOU are reported.
+- Executions are not stored (`saveDataSuccessExecution: none`), because they contain phones.
 
-Підключення: **Header Auth account CallJournal** і **Header Auth account Uspacy** (як у інших workflow). Імпорт і публікація — як для журналу. **Не перевірено в n8n:** файл написано за параметрами вузлів `httpRequest` 4.5 і `code` 2 з наявних workflow; після імпорту запустіть вручну (`Execute workflow`) і подивіться вихід вузла «Обрати компанію».
+Connections: **Header Auth account CallJournal** and **Header Auth account Uspacy** (as in the other workflows). Import and publishing are as for the journal. **Not verified in n8n:** the file was written from the parameters of `httpRequest` 4.5 and `code` 2 nodes in the existing workflows; after the import, run it by hand (`Execute workflow`) and look at the output of the "Обрати компанію" node.
 
-## Нотатки звернень → CRM (`workflows/crm-notes.json`)
+## Ticket notes -> CRM (`workflows/crm-notes.json`)
 
-У робочі дні з 9:00 до 19:45 за Києвом, кожні 15 хвилин (cron `*/15 9-19 * * 1-5`): `GET /api/tickets?crmPending=true` (закриті звернення без актуальної нотатки, D-77) → вузол «Готові до запису» лишає звернення, які мають **ЄДРПОУ** (його ставить обробник вище), закриті **не пізніше ніж 7 діб тому** (стільки пробуємо) та після дати запуску (затримки після закриття немає, D-82) → `POST http://uspacy-gateway:3001/notes/sync` (D-80): шлюз сам знаходить картки (за телефоном — перший контакт, інакше компанія, інакше лід; за ЄДРПОУ — компанія) і в кожній створює нотатку або **редагує свою**, якщо звернення закрили повторно → `PUT /api/tickets/:id/crm-notes` зберігає id нотаток по картках і, коли жодна картка не впала, час `syncedAt` (= `updatedAt`, який n8n прочитав; D-77). Нотатка пишеться розміткою редактора Uspacy (D-81): телефон, табуляція, текст — `summary` звернення без змін (D-72); табуляцію зберігає `white-space: pre-wrap`. Спецсимволи тексту (`<`, `>`, `&`) екрануються, переноси рядків лишаються. Якщо телефон не з 12 цифр, нотатка без нього.
+On working days from 9:00 to 19:45 Kyiv time, every 15 minutes (cron `*/15 9-19 * * 1-5`): `GET /api/tickets?crmPending=true` (closed tickets without an up-to-date note, D-77) -> the "Готові до запису" node keeps tickets that have an **EDRPOU** (set by the handler above), were closed **no more than 7 days ago** (that is how long we retry) and after the start date (there is no delay after closing, D-82) -> `POST http://uspacy-gateway:3001/notes/sync` (D-80): the gateway finds the cards itself (by phone — the first contact, otherwise a company, otherwise a lead; by EDRPOU — a company) and in each one creates a note or **edits its own** if the ticket was closed again -> `PUT /api/tickets/:id/crm-notes` stores the note ids per card and, when no card failed, the time `syncedAt` (= the `updatedAt` that n8n read; D-77). The note is written in the Uspacy editor markup (D-81): phone, a tab, text — the ticket `summary` unchanged (D-72); the tab is preserved by `white-space: pre-wrap`. Special characters in the text (`<`, `>`, `&`) are escaped, line breaks stay. If the phone does not have 12 digits, the note goes without it.
 
-Правила (D-80):
-- Нотатка не пишеться, поки в зверненні немає ЄДРПОУ.
-- Картки не знайдено або шлюз упав — нічого не зберігається, звернення пробується знову, поки йому менше 7 діб. Картка, що впала, коли інша записалась: нотатки зберігаються, а час ні, тож звернення пробується знову (існуючі нотатки редагуються, а не дублюються).
-- Нотатку, якої вже немає в картці (видалена вручну чи глибша за 100 останніх), шлюз створює заново. Нотатка, що є, але без дати, не дублюється: картка йде в `failed`.
-- Реквізит, що не знайшов картку (наприклад, лід ще не створено), тримає звернення незаписаним добу після закриття (нотатки редагуються, а не дублюються), потім воно позначається записаним.
-- За раз беруться до 20 звернень, щоб запуск закінчився до наступного (по одному на секунду). Телефон іде лише якщо це 12 цифр, інакше пишемо за кодом.
-- Дублі компаній за ЄДРПОУ шлюз повертає в `duplicates`; сповіщення з них — N8N-6 (Telegram), поки лише відповідь.
-- Пошуки по одному раз на секунду; виконання не зберігаються (там телефони).
+Rules (D-80):
+- A note is not written while the ticket has no EDRPOU.
+- Cards not found or the gateway is down — nothing is stored, and the ticket is retried while it is less than 7 days old. A card that failed while another one was written: the notes are stored, the time is not, so the ticket is retried (existing notes are edited, not duplicated).
+- A note that is no longer in the card (deleted by hand or deeper than the latest 100) is created anew by the gateway. A note that exists but has no date is not duplicated: the card goes to `failed`.
+- A requisite that found no card (for example, the lead is not yet created) keeps the ticket unwritten for a day after closing (notes are edited, not duplicated), then it is marked as written.
+- Up to 20 tickets are taken per run, so that a run finishes before the next one (one per second). The phone is sent only if it is 12 digits, otherwise we write by the code.
+- Duplicate companies by EDRPOU are returned by the gateway in `duplicates`; notifications from them (Telegram) are not implemented yet, for now only the response.
+- Searches go one at a time, once per second; executions are not stored (they contain phones).
 
-**Перед публікацією** у вузлі «Готові до запису» замініть `REPLACE_WITH_START_DATE` на дату, з якої звернення мають іти в CRM (наприклад `2026-12-24T00:00:00.000Z`). Поки там заглушка, нічого не пишеться: так перший запуск не залиє в картки клієнтів усі наявні звернення. Перший запуск зробіть вручну (`Execute workflow`) на тестовому зверненні й перевірте картку в Uspacy. Підключення: **Header Auth account CallJournal** і **Header Auth account Uspacy**. **Не перевірено в n8n:** файл написано за параметрами вузлів з наявних workflow; парування елементів (`$('Готові до запису').item`) і `batching` перевіряються першим запуском.
+**Before publishing**, in the "Готові до запису" node replace `REPLACE_WITH_START_DATE` with the date from which tickets should go to the CRM (for example `2026-12-24T00:00:00.000Z`). While the placeholder is there, nothing is written: this way the first run does not flood client cards with all the existing tickets. Make the first run by hand (`Execute workflow`) on a test ticket and check the card in Uspacy. Connections: **Header Auth account CallJournal** and **Header Auth account Uspacy**. **Not verified in n8n:** the file was written from the node parameters of the existing workflows; the item pairing (`$('Готові до запису').item`) and `batching` are verified by the first run.
 
-## Сповіщення про збої → Telegram (`workflows/error-to-telegram.json`)
+## Failure notifications -> Telegram (`workflows/error-to-telegram.json`)
 
-Спільний error workflow (N8N-1, D-84): коли будь-який workflow падає, у Telegram приходить повідомлення:
+A shared error workflow (D-84): when any workflow fails, a message arrives in Telegram:
 
 ```
 [support-copilot] Збій у n8n
@@ -109,66 +109,68 @@ Workflow «Нотатки звернень → CRM» зупинився на к�
 Виконання: http://…/workflow/…/executions/…
 ```
 
-Перший рядок містить ідентифікатор сервісу (`SERVICE` на початку вузла «Текст сповіщення»): бота можна підключити до інших проєктів, і одразу видно, звідки сповіщення. В іншому проєкті змініть лише цю константу. Назва, вузол і коротка помилка (до 300 символів); дані виконання й стек не надсилаються, а числа з 9 і більше цифр у тексті помилки замінюються на «…» (телефони).
+(The message text is in Ukrainian: "Failure in n8n", "Workflow ... stopped at step ...", "Error: ...", "Execution: ...".)
 
-**Налаштування (один раз):**
-1. У Telegram створіть бота через @BotFather й збережіть токен; напишіть боту будь-що, щоб він міг вам відповідати. Ваш chat id: відкрийте в браузері `https://api.telegram.org/bot<токен>/getUpdates` (токен нікому не показуйте) і візьміть `message.chat.id`.
-2. У n8n створіть підключення **Telegram account** (тип Telegram API, токен бота). Токен лише в n8n, не в git.
-3. Імпортуйте `error-to-telegram.json`, у вузлі «Сповістити в Telegram» виберіть підключення й замініть `REPLACE_WITH_CHAT_ID` на ваш chat id. Опублікувати цей workflow не треба: error workflow працює й без цього.
-4. У **кожному** workflow: меню **⋯ → Settings → Error workflow** → «Сповіщення про збої → Telegram». Так само робіть для кожного нового workflow. У файлах це налаштування не зберігається: воно прив'язане до id workflow у вашому n8n.
+The first line contains the service identifier (`SERVICE` at the start of the "Текст сповіщення" node): the bot can be connected to other projects, and you can see at once where a notification comes from. In another project change only this constant. The title, the node and a short error (up to 300 characters); execution data and the stack are not sent, and numbers of 9 or more digits in the error text are replaced with "…" (phones).
 
-**Перевірка:** у тестовому workflow додайте вузол HTTP Request на неіснуючу адресу, призначте йому цей error workflow й запустіть: має прийти одне повідомлення з назвою workflow і вузла. Помилку, яку n8n «пропускає» (`onError: continueRegularOutput`), цей workflow не бачить: такі збої видно лише у виконанні.
+**Setup (once):**
+1. In Telegram create a bot through @BotFather and save the token; write anything to the bot so that it can answer you. Your chat id: open `https://api.telegram.org/bot<token>/getUpdates` in a browser (show the token to nobody) and take `message.chat.id`.
+2. In n8n create a **Telegram account** connection (type Telegram API, the bot token). The token lives only in n8n, not in git.
+3. Import `error-to-telegram.json`, choose the connection in the "Сповістити в Telegram" node and replace `REPLACE_WITH_CHAT_ID` with your chat id. This workflow does not need to be published: an error workflow works without it.
+4. In **every** workflow: menu **⋯ -> Settings -> Error workflow** -> "Сповіщення про збої → Telegram". Do the same for every new workflow. This setting is not stored in the files: it is bound to the workflow id in your n8n.
 
-## Моніторинг сервісів → Telegram (`workflows/monitor-health.json`)
+**Check:** in a test workflow add an HTTP Request node to a non-existent address, assign this error workflow to it and run it: exactly one message should arrive with the workflow and the node name. An error that n8n "skips" (`onError: continueRegularOutput`) is not seen by this workflow: such failures are visible only in the execution.
 
-N8N-2, D-85. Раз на 5 хвилин workflow питає `GET /health` у `call-journal` (`http://call-journal:3000/health`) і в `uspacy-gateway` (`http://uspacy-gateway:3001/health`), визначає стан кожного й пише в Telegram **лише коли стан змінився**:
+## Service monitoring -> Telegram (`workflows/monitor-health.json`)
 
-| Стан | Коли |
+D-85. Every 5 minutes the workflow asks `GET /health` of `call-journal` (`http://call-journal:3000/health`) and of `uspacy-gateway` (`http://uspacy-gateway:3001/health`), determines the state of each and writes to Telegram **only when the state has changed**:
+
+| State | When |
 | --- | --- |
-| працює | `200` і `status: ok` |
-| працює з обмеженням | `200`, але `whisper: down` (запасний транскрибатор) |
-| не працює | немає відповіді за 5 с, або не `200`: причина з відповіді (немає відповіді, база даних недоступна, Uspacy недоступний, шлюзу потрібна дія з паролем Uspacy) |
+| working | `200` and `status: ok` |
+| working with a limitation | `200`, but `whisper: down` (the fallback transcriber) |
+| not working | no response within 5 s, or not `200`: the reason from the response (no response, database unavailable, Uspacy unavailable, the gateway needs an action with the Uspacy password) |
 
-Приклад: `[support-copilot] Сервіс «call-journal» не працює: немає відповіді (14:05)`, і потім один раз `… відновився (14:20)`. Повторних нагадувань нема. Перший погляд на справний сервіс повідомлення не дає. Зміна причини (наприклад, з «Uspacy недоступний» на «потрібна дія») дає нове повідомлення.
+Example: `[support-copilot] Сервіс «call-journal» не працює: немає відповіді (14:05)`, and then once `… відновився (14:20)` (the service «call-journal» is not working: no response; ... has recovered). There are no repeated reminders. The first look at a healthy service gives no message. A change of the reason (for example, from "Uspacy unavailable" to "action needed") gives a new message.
 
-Список адрес — у вузлі «Сервіси» (один раз, не в кожному вузлі); щоб додати сервіс, додайте елемент туди. Попередній стан зберігається в static data workflow: він оновлюється лише в запусках за розкладом, коли workflow **опублікований**, а не в ручному «Execute». Підключення **Telegram account** і `REPLACE_WITH_CHAT_ID` — як у error workflow; ключ для `/health` не потрібен (маршрути відкриті).
+The list of addresses is in the "Сервіси" node (once, not in every node); to add a service, add an item there. The previous state is stored in the workflow's static data: it is updated only in scheduled runs when the workflow is **published**, not in a manual "Execute". The **Telegram account** connection and `REPLACE_WITH_CHAT_ID` are as in the error workflow; no key is needed for `/health` (the routes are open).
 
-**Перевірка:** `npm run compose -- stop call-journal` → за ≤5 хв одне повідомлення «не працює»; ще 15 хв нових немає; `start` → одне «відновився». Недосяжний `WHISPER_URL` (якщо він увімкнений) → одне «працює з обмеженням».
+**Check:** `npm run compose -- stop call-journal` -> within 5 minutes one "not working" message; no new ones for another 15 minutes; `start` -> one "recovered". An unreachable `WHISPER_URL` (if it is enabled) -> one "working with a limitation".
 
-**Чого не бачить:** сервіси, що працюють, але мовчки не обробляють чергу (недоступний провайдер, N8N-3), і вимкнений ПК із n8n (N8N-4).
+**What it does not see:** services that are running but silently do not process the queue (an unavailable provider), and a switched-off PC with n8n.
 
-## Моніторинг черги → Telegram (`workflows/monitor-queue.json`)
+## Queue monitoring -> Telegram (`workflows/monitor-queue.json`)
 
-N8N-3, D-86. Кожні 10 хвилин workflow питає `GET http://call-journal:3000/api/queue` (ключ `X-API-Key`, підключення **Header Auth account CallJournal**, як у журналі) і пише в Telegram **лише коли щось змінилося**:
+D-86. Every 10 minutes the workflow asks `GET http://call-journal:3000/api/queue` (key `X-API-Key`, connection **Header Auth account CallJournal**, as in the journal) and writes to Telegram **only when something has changed**:
 
-| Подія | Коли | Повідомлення |
+| Event | When | Message |
 | --- | --- | --- |
-| Дзвінок завершився помилкою | у `attention` з'явився новий `failed` (за останню добу); усі нові за запуск в одному повідомленні | `id` дзвінка й безпечна причина (`invalid answer`, `llm: …`; довгі числа маскуються), підказка `GET /api/calls/<id>/events` |
-| Дзвінки зависли | `stale > 0`: понад 10 хв у `transcribing` / `summarizing` (воркер їх сам поверне) | один раз «зависли», один раз «завислих немає» |
-| Черга стоїть | є готові до взяття дзвінки, а найстаріший чекає понад 30 хв | один раз «стоїть» (кількість, вік), один раз «знову беруться в роботу» |
-| Ключ відхилено | відповідь 401 | один раз, і «знову приймається» після виправлення |
+| A call ended with an error | a new `failed` appeared in `attention` (within the last day); all new ones in a run go in one message | the call `id` and a safe reason (`invalid answer`, `llm: …`; long numbers are masked), a hint `GET /api/calls/<id>/events` |
+| Calls are stuck | `stale > 0`: over 10 minutes in `transcribing` / `summarizing` (the worker returns them itself) | once "stuck", once "no stuck ones" |
+| The queue is standing | there are calls ready to be taken, and the oldest has waited over 30 minutes | once "standing" (count, age), once "being taken again" |
+| Key rejected | a 401 response | once, and "accepted again" after the fix |
 
-Якщо `call-journal` не відповідає, workflow мовчить: про це пише `monitor-health` (N8N-2); попередній стан зберігається. Стан (які `failed` уже повідомлені, чи були «зависли» і «стоїть») лежить у static data workflow і оновлюється лише в запусках за розкладом, коли workflow **опублікований**. Підключення **Telegram account** і `REPLACE_WITH_CHAT_ID` — як в інших workflow. Поріг 30 хв — константа `WAIT_ALERT_MIN` у вузлі «Зміни стану».
+If `call-journal` does not respond, the workflow stays silent: `monitor-health` reports that; the previous state is kept. The state (which `failed` have already been reported, whether "stuck" and "standing" were sent) lives in the workflow's static data and is updated only in scheduled runs when the workflow is **published**. The **Telegram account** connection and `REPLACE_WITH_CHAT_ID` are as in the other workflows. The 30-minute threshold is the constant `WAIT_ALERT_MIN` in the "Зміни стану" node.
 
-**Перевірка:** вимкнути `OPENAI_API_KEY` (хибний) → дзвінок не проходить `summarizing` і за 3 спроби стає `failed` → одне повідомлення з `id`; детальніше — `GET /api/calls/<id>/events`.
+**Check:** disable `OPENAI_API_KEY` (a wrong one) -> a call does not get through `summarizing` and after 3 attempts becomes `failed` -> one message with the `id`; for details see `GET /api/calls/<id>/events`.
 
-**Чого не робить:** не вказує, який провайдер лежить (`/api/queue` не ділить `waiting` за станами) і не бачить вимкнений ПК із n8n (N8N-4).
+**What it does not do:** it does not say which provider is down (`/api/queue` does not split `waiting` by state) and does not see a switched-off PC with n8n.
 
-## Години й дзвінки → таблиця звітності (`workflows/daily-hours-report.json`)
+## Hours and calls -> reporting spreadsheet (`workflows/daily-hours-report.json`)
 
-У робочі дні о 17:20 за Києвом (cron `20 17 * * 1-5`) заповнює рядки днів в аркуші місяця таблиці звітності (назва аркуша за місяцем: «Грудень» тощо).
+On working days at 17:20 Kyiv time (cron `20 17 * * 1-5`) it fills the day rows in the month's sheet of the reporting spreadsheet (the sheet is named by month: "Грудень" (December), etc.).
 
-**Гілка 1 — вчора й сьогодні** (стільки ж днів дає `GET /api/stats/daily?from&to`, D-70): для кожної дати від 21.12.2026 рядок за колонкою `Дата` (число дня) отримує `Виконано дзвінків` (усі дзвінки за київський день), `Закрито технічних зверень` (технічні звернення, створені того дня) і `Виписано рахунків` (`GET /deals/created-count?date=…` шлюзу, D-71; 0 лишається порожнім).
+**Branch 1 — yesterday and today** (the same number of days that `GET /api/stats/daily?from&to` gives, D-70): for each date from 21.12.2026, the row found by the `Дата` column (day number) receives `Виконано дзвінків` (all calls in the Kyiv day), `Закрито технічних зверень` (technical tickets created that day) and `Виписано рахунків` (the gateway's `GET /deals/created-count?date=…`, D-71; 0 stays empty).
 
-**Гілка 2 — лише сьогодні:**
-- `Виконано завдань` — кількість рядків за сьогодні в аркуші «ІНШІ ПОСЛУГИ» таблиці журналу (0 лишає порожньо, наявне значення не перезаписується);
-- `WH` — якщо клітинка порожня: 8 мінус години з «ОБЛІК ВІДСУТНОСТІ» за сьогодні, де «Без вирахування» = «Ні». Якщо значення вже є (наприклад, вписали 6), воно лишається.
+**Branch 2 — today only:**
+- `Виконано завдань` — the number of rows for today in the "ІНШІ ПОСЛУГИ" (other services) sheet of the journal spreadsheet (0 leaves it empty, an existing value is not overwritten);
+- `WH` — if the cell is empty: 8 minus the hours from "ОБЛІК ВІДСУТНОСТІ" (absence log) for today where "Без вирахування" (no deduction) = "Ні" (No). If a value is already there (for example 6 was entered), it stays.
 
-Підключення: **Header Auth account CallJournal**, **Header Auth account Uspacy** (`Name` = `x-api-key`, значення — ключ пари `n8n:<ключ>` зі `GATEWAY_KEYS` шлюзу; це інший ключ, ніж `N8N_API_KEY`) і **Google Sheets account**. У вузлах замініть `REPLACE_WITH_REPORT_SPREADSHEET_URL` (таблиця звітності) і `REPLACE_WITH_SPREADSHEET_URL` (таблиця журналу, звідки читаються «ІНШІ ПОСЛУГИ» й «ОБЛІК ВІДСУТНОСТІ»). Шлюзу потрібен `USPACY_OWNER_ID`. Аркуш нового місяця створіть заздалегідь копією попереднього.
+Connections: **Header Auth account CallJournal**, **Header Auth account Uspacy** (`Name` = `x-api-key`, the value is the key of the `n8n:<key>` pair from the gateway's `GATEWAY_KEYS`; this is a different key than `N8N_API_KEY`) and **Google Sheets account**. In the nodes replace `REPLACE_WITH_REPORT_SPREADSHEET_URL` (the reporting spreadsheet) and `REPLACE_WITH_SPREADSHEET_URL` (the journal spreadsheet from which "ІНШІ ПОСЛУГИ" and "ОБЛІК ВІДСУТНОСТІ" are read). The gateway needs `USPACY_OWNER_ID`. Create the new month's sheet in advance as a copy of the previous one.
 
-### Як оновити файл у git
-Після змін у n8n: меню workflow → **Download**; замініть файл, прибравши `meta.instanceId`, `id` у `credentials`, і посилання на таблицю (`REPLACE_WITH_SPREADSHEET_URL`, `REPLACE_WITH_SHARED_SPREADSHEET_URL`, `REPLACE_WITH_REPORT_SPREADSHEET_URL`, `REPLACE_WITH_RESPONSIBLE`). Дані виконань (телефони) у файл не потрапляють, якщо немає закріплених даних (`pinData` має бути `{}`).
+### How to update a file in git
+After changes in n8n: workflow menu -> **Download**; replace the file, removing `meta.instanceId`, the `id` in `credentials`, and the spreadsheet links (`REPLACE_WITH_SPREADSHEET_URL`, `REPLACE_WITH_SHARED_SPREADSHEET_URL`, `REPLACE_WITH_REPORT_SPREADSHEET_URL`, `REPLACE_WITH_RESPONSIBLE`). Execution data (phones) does not get into the file if there is no pinned data (`pinData` must be `{}`).
 
-### Відомі обмеження (далі)
-- Дані виконань n8n містять телефони: у налаштуваннях workflow (Settings) потрібно вимкнути збереження успішних виконань; ще не виставлено.
-- Фільтр `openedAt >= 2026-12-20T22:00:00Z` (вузол If) обмежує журнал зверненнями з 21.12.2026.
+### Known limitations (further)
+- n8n execution data contains phones: in the workflow settings (Settings) saving of successful executions must be turned off; this is not yet set.
+- The filter `openedAt >= 2026-12-20T22:00:00Z` (the If node) limits the journal to tickets from 21.12.2026.

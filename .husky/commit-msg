@@ -1,6 +1,6 @@
-# `\n` — буквальні символи в заголовку (так опубліковано коміт з трейлером): трейлер після них теж ловимо
-# ШІ не буває автором чи співавтором коміту (CLAUDE.md, «Git»)
+# `\n` — literal characters in the header (this is how a commit with a trailer was published): a trailer after them is caught too
+# An AI is never an author or co-author of a commit (see CONTRIBUTING.md)
 if grep -qiE '(^|\\n)[[:space:]]*co-authored-by:.*(claude|anthropic|openai|copilot|gpt|noreply@anthropic)|generated with|(^|\\n)[[:space:]]*claude-session:' "$1"; then
-  echo "commit-msg: прибери з повідомлення співавтора-ШІ, «Generated with» чи рядок «Claude-Session:»." >&2
+  echo "commit-msg: remove the AI co-author, the \"Generated with\" line or the \"Claude-Session:\" line from the message." >&2
   exit 1
 fi

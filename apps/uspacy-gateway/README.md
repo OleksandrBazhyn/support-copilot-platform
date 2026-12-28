@@ -1,69 +1,69 @@
 # uspacy-gateway
 
-Шлюз до Uspacy: єдина сесія з обліковим записом шлюзу, яку ділять усі
-споживачі (`call-journal`, n8n, скрипти). Токена Uspacy споживачі не бачать,
-кожен має власний ключ.
+A gateway to Uspacy: a single session with the gateway's account, shared by all
+consumers (`call-journal`, n8n, scripts). Consumers never see the Uspacy token;
+each one has its own key.
 
-- ухвалені рішення (в тому числі контракт відповідей): [D-47, D-48, D-49, D-61, D-74](../../docs/decisions.md)
-- план: [CRM-1a у plan.md](../../docs/plan.md)
-- клієнт Uspacy: [packages/uspacy-client](../../packages/uspacy-client)
+- decisions (including the response contract): D-47, D-48, D-49, D-61, D-74
+- Uspacy client: [packages/uspacy-client](../../packages/uspacy-client)
 
-Усі команди нижче виконуються **з кореня репозиторію**.
+All commands below are run **from the repository root**.
 
-## Що є зараз
+## What exists now
 
-- `POST /transcribe`: транскрипція за посиланням на запис (хост має бути в списку дозволених).
-- `POST /companies-by-phone`: компанії клієнта за телефоном (D-61). Тіло `{ "phone": "380000000001" }` (12 цифр; телефон лише в тілі, не в URL). Відповідь `{ "companies": [{ "title": "...", "edrpou": "12345678" | null }], "source": "contact" | "company" | "lead" | "none" }`: спершу компанії контактів (з ЄДРПОУ), інакше компанії з пошуку (`source: company`, до 5; ЄДРПОУ з картки компанії, D-65) чи компанії, прив'язані до першого ліда (`source: lead`, до 5; ЄДРПОУ з картки компанії, D-83); лише коли їх немає — назва компанії з поля ліда (`edrpou: null`). `edrpou` — лише код з 8, 10 або 12 цифр: шлюз очищає текстове поле Uspacy, решту відкидає (D-64).
-- `GET /deals/created-count?date=YYYY-MM-DD`: скільки угод створено за київський день, у яких відповідальний — користувач `USPACY_OWNER_ID` (D-71). Відповідь `{ "date": "2026-12-22", "count": 3 }`; Uspacy питається лише про кількість (`meta.total`), угоди й клієнти шлюз не читає. Інша дата, час чи зайвий параметр дають `400 bad_request`.
-- Записи CRM (D-74): `POST /entities/:kind`, `GET|PATCH|DELETE /entities/:kind/:id` (`kind` — `companies`, `contacts`, `leads`, `deals`); `GET /entities/companies/:id/deals`, `GET /entities/contacts/:id/leads`. Телефони в тілі як `["380000000001"]`, ЄДРПОУ як `edrpou`; зайве поле — `400`.
-- Пошук (POST, дані лише в тілі): `POST /search/companies {"edrpou": "12345678"}`, `POST /search/contacts {"phone": "380000000001"}` або `{"email": "…"}`.
-- Нотатки в картці: `POST /notes {entity, entity_id, message}`, `GET /notes?entity=&entity_id=`, `PATCH /notes/:id`, `DELETE /notes/:id`.
-- Нотатка за реквізитами (D-76): `POST /notes/by-requisites {"edrpou"?, "phone"?, "message"}` пише нотатку в **кожну** знайдену картку: за телефоном — перший контакт, інакше перша компанія, інакше перший лід; за ЄДРПОУ — перша (найсвіжіша) компанія з точно цим кодом. Якщо це одна картка — нотатка одна. Відповідь: `{"result":"written"|"not_found","notes":[{"target":{"entity","id","by"},"note_id"}],"failed":[{"entity","id","by"}],"missing":["phone"|"edrpou"],"duplicates"?:{"edrpou","companies":[{"id","title"}]}}`. `missing` — реквізити, що не знайшли картку (інший реквізит усе одно пише); `duplicates` є лише коли компаній з цим кодом більше однієї. `POST /notes/resolve` називає картки (`targets`) і нічого не пише. `failed` — картки, куди запис не вдався, поки інша картка отримала нотатку (відповідь тоді 200, щоб повтор не записав першу нотатку вдруге; перепиши лише ці картки через `POST /notes`). Коли не вдався жоден запис — помилка Uspacy як є (503/502). `written` при непорожньому `missing` — не повний успіх: n8n має це перевіряти.
-- Нотатка звернення: `POST /notes/sync {"edrpou"?, "phone"?, "message", "existing"?: [{"entity", "entity_id", "note_id"}]}` (D-80) — ті самі картки, що в `by-requisites`, але в картці, де звернення вже має нотатку (`existing`), нотатка **редагується** (стара дата береться з картки), інакше створюється; якщо старої вже немає в картці (видалили чи вона глибше за 100 останніх), створюється нова. Відповідь `{"result":"written"|"not_found","notes":[{"target","note_id","action":"created"|"updated"}],"failed":[…],"missing":[…],"duplicates"?}`; `failed` і помилка, коли не вдалось жодне, — як у `by-requisites`. Невдале редагування ніколи не стає другою нотаткою. `GET /notes` віддає ще й `date` (Unix-секунди) кожної нотатки.
-- Товари й документи угоди: `GET /products`, `GET|POST /deals/:id/products` (ціна в копійках), `GET /documents/templates?funnel_id=`, `POST /documents {deal_id, template_id}`, `GET /documents/:id/files`, `DELETE /documents/:id`.
-- Довідники: `GET /funnels/deals|leads`, `GET /requisites`, `GET /users`.
-- `GET /health`: чи відповідає Uspacy шлюзу; без ключа.
+- `POST /transcribe`: transcription from a recording link (the host must be on the allow list).
+- `POST /companies-by-phone`: the client's companies by phone (D-61). Body `{ "phone": "380000000001" }` (12 digits; the phone only in the body, not in the URL). Response `{ "companies": [{ "title": "...", "edrpou": "12345678" | null }], "source": "contact" | "company" | "lead" | "none" }`: first the companies of contacts (with EDRPOU), otherwise companies from the search (`source: company`, up to 5; EDRPOU from the company card, D-65) or companies linked to the first lead (`source: lead`, up to 5; EDRPOU from the company card, D-83); only when there are none, the company name from the lead's field (`edrpou: null`). `edrpou` is only a code of 8, 10 or 12 digits: the gateway cleans up the Uspacy text field and discards the rest (D-64).
+- `GET /deals/created-count?date=YYYY-MM-DD`: how many deals were created on a Kyiv day whose responsible user is the user `USPACY_OWNER_ID` (D-71). Response `{ "date": "2026-12-22", "count": 3 }`; Uspacy is asked only for the count (`meta.total`), the gateway does not read deals or clients. A different date, a time, or an extra parameter gives `400 bad_request`.
+- CRM records (D-74): `POST /entities/:kind`, `GET|PATCH|DELETE /entities/:kind/:id` (`kind` — `companies`, `contacts`, `leads`, `deals`); `GET /entities/companies/:id/deals`, `GET /entities/contacts/:id/leads`. Phones in the body as `["380000000001"]`, EDRPOU as `edrpou`; an extra field is `400`.
+- Search (POST, data only in the body): `POST /search/companies {"edrpou": "12345678"}`, `POST /search/contacts {"phone": "380000000001"}` or `{"email": "…"}`.
+- Notes on a card: `POST /notes {entity, entity_id, message}`, `GET /notes?entity=&entity_id=`, `PATCH /notes/:id`, `DELETE /notes/:id`.
+- A note by requisites (D-76): `POST /notes/by-requisites {"edrpou"?, "phone"?, "message"}` writes a note to **every** card found: by phone — the first contact, otherwise the first company, otherwise the first lead; by EDRPOU — the first (most recent) company with exactly this code. If it is the same card, there is one note. Response: `{"result":"written"|"not_found","notes":[{"target":{"entity","id","by"},"note_id"}],"failed":[{"entity","id","by"}],"missing":["phone"|"edrpou"],"duplicates"?:{"edrpou","companies":[{"id","title"}]}}`. `missing` — requisites that found no card (the other requisite still writes); `duplicates` is present only when more than one company has this code. `POST /notes/resolve` names the cards (`targets`) and writes nothing. `failed` — cards where the write failed while another card got its note (the response is then 200, so that a retry does not write the first note a second time; re-write only these cards through `POST /notes`). When no write succeeded, the Uspacy error is returned as is (503/502). `written` with a non-empty `missing` is not full success: n8n must check this.
+- A ticket note: `POST /notes/sync {"edrpou"?, "phone"?, "message", "existing"?: [{"entity", "entity_id", "note_id"}]}` (D-80) — the same cards as in `by-requisites`, but in a card where the ticket already has a note (`existing`) the note is **edited** (the old date is taken from the card), otherwise it is created; if the old one is no longer in the card (deleted, or deeper than the latest 100), a new one is created. Response `{"result":"written"|"not_found","notes":[{"target","note_id","action":"created"|"updated"}],"failed":[…],"missing":[…],"duplicates"?}`; `failed` and the error when none succeeded work as in `by-requisites`. A failed edit never becomes a second note. `GET /notes` also returns the `date` (Unix seconds) of each note.
+- Deal products and documents: `GET /products`, `GET|POST /deals/:id/products` (price in kopiykas), `GET /documents/templates?funnel_id=`, `POST /documents {deal_id, template_id}`, `GET /documents/:id/files`, `DELETE /documents/:id`.
+- Dictionaries: `GET /funnels/deals|leads`, `GET /requisites`, `GET /users`.
+- `GET /health`: whether Uspacy responds to the gateway; no key needed.
 
-Усе інше закрите ключем споживача (заголовок `x-api-key`). Коди й форма
-відповідей описані в [D-49](../../docs/decisions.md); докладний опис маршрутів
-з'явиться разом зі Swagger.
+Everything else is protected by the consumer's key (the `x-api-key` header). The
+codes and the shape of the responses are described in D-49; a detailed
+description of the routes will appear together with Swagger.
 
-## Налаштування
+## Setup
 
 ```bash
 cp apps/uspacy-gateway/.env.example apps/uspacy-gateway/.env
 ```
 
-Заповніть `.env`, кожна змінна описана в [.env.example](.env.example). `USPACY_OWNER_ID` — числовий id вашого користувача в Uspacy (той, що стоїть у фільтрі «відповідальний» списку угод). Ключі
-споживачів можна згенерувати так:
+Fill in `.env`, every variable is described in [.env.example](.env.example).
+`USPACY_OWNER_ID` is the numeric id of your user in Uspacy (the one used in the
+"responsible" filter of the deals list). Consumer keys can be generated like this:
 
 ```bash
 echo "GATEWAY_KEYS=call-journal:$(openssl rand -hex 32),n8n:$(openssl rand -hex 32)"
 ```
 
-Без правильних змінних шлюз не стартує й називає, яких бракує. Файл `.env` не
-потрапляє в git.
+Without the right variables the gateway does not start and names the missing
+ones. The `.env` file is not committed to git.
 
-## Запуск
+## Running
 
 ```bash
 npm run compose -- up -d --build uspacy-gateway
 curl -i http://127.0.0.1:3001/health   # 200 {"status":"ok"}
 ```
 
-Порт відкритий лише для цього ПК (`127.0.0.1:3001`), а `call-journal` у мережі
-compose бачить шлюз як `http://uspacy-gateway:3001`. Без Docker:
+The port is open only to this PC (`127.0.0.1:3001`), and `call-journal` in the
+compose network sees the gateway as `http://uspacy-gateway:3001`. Without Docker:
 `npm run start:dev:gateway`.
 
-Журнал: `npm run compose -- logs -f uspacy-gateway`. Зупинка:
-`npm run compose -- stop uspacy-gateway` (якщо йде транскрипція, чекає її
-завершення до 13 хвилин).
+Log: `npm run compose -- logs -f uspacy-gateway`. Stop:
+`npm run compose -- stop uspacy-gateway` (if a transcription is running, it waits
+for it to finish, up to 13 minutes).
 
-Новий споживач: додайте пару `ім'я:ключ` у `GATEWAY_KEYS` і перестворіть
-контейнер: `npm run compose -- up -d --force-recreate uspacy-gateway`. Відкликати
-ключ: видаліть пару й перестворіть контейнер.
+A new consumer: add a `name:key` pair to `GATEWAY_KEYS` and recreate the
+container: `npm run compose -- up -d --force-recreate uspacy-gateway`. To revoke
+a key: remove the pair and recreate the container.
 
-## Тести
+## Tests
 
 ```bash
 npm test
@@ -72,5 +72,5 @@ npm run lint
 npm run build
 ```
 
-E2E-тести працюють на фейковому Uspacy (`test/support/fake-uspacy.ts`):
-реальних запитів, облікових даних і записів у них немає.
+E2E tests run against a fake Uspacy (`test/support/fake-uspacy.ts`): there are no
+real requests, credentials or writes to them.
