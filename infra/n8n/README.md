@@ -156,6 +156,47 @@ If `call-journal` does not respond, the workflow stays silent: `monitor-health` 
 
 **What it does not do:** it does not say which provider is down (`/api/queue` does not split `waiting` by state) and does not see a switched-off PC with n8n.
 
+## Manual ticket edit form (`workflows/edit-ticket.json`)
+
+D-69. A form for correcting a ticket by hand. **Trigger:** an n8n form ("Правка звернення", node "On form submission"), protected by HTTP Basic Auth (connection type `httpBasicAuth`). It is not published in the file (`active: false`); publish it after the import.
+
+| Form field | Meaning |
+| --- | --- |
+| `id` (required) | the ticket number |
+| `edrpou`, `companyTitle`, `summary` | optional; an empty field is not sent |
+| `status` | optional dropdown: `IN_PROGRESS`, `TASK_ASSIGNED`, `DONE` |
+
+The "Edit Fields" node builds the request body from the non-empty fields, and the "Виправити звернення" node calls `PATCH http://call-journal:3000/api/tickets/<id>` (connection **Header Auth account CallJournal**). Nothing else is read or written. The workflow settings name an error workflow and set the time zone `Europe/Kyiv`.
+
+**Setup:** import the file, choose the Basic Auth connection in the trigger and **Header Auth account CallJournal** in the HTTP node, then publish. The file needs no `REPLACE_WITH_*` placeholders.
+
+## Office visit booking form (`workflows/n8n-zapys.json`)
+
+A two-step n8n form "Запис на отримання ключів" (booking a visit to receive keys). It is not published in the file (`active: false`). The file does not say what the endpoint behind the URL is: the nodes only send it JSON and read the answer.
+
+1. **Trigger:** the form "Дані клієнта" (customer data): EDRPOU/tax number, company name (required), additional information, contact person, phone (required), payment (dropdown: `лікпей` / `платіжка`), who booked it (defaults to a built-in name when empty).
+2. The "Налаштування" node holds the endpoint address and a token (`REPLACE_WITH_ZAPYS_URL`, `REPLACE_WITH_ZAPYS_TOKEN`).
+3. "Вільні години" sends `POST` to that address with `{ token, action: "slots" }` and gets the free days and times. "Список годин" turns them into a dropdown; if the token is rejected, the answer is not `ok` or there are no free times, the form ends with a message.
+4. "Вибір часу" shows the dropdown. "Записати" sends `{ token, action: "book", date, time, ... }` with the form data.
+5. "Результат" reads the answer: `ok` -> a completion message with the date and time; `busy` -> the time was just taken, the form goes back to step 3; anything else -> "no confirmation", the booking is not made.
+
+It reads and writes only through that endpoint; it does not use `call-journal` or other connections. **Setup:** import the file, replace the two placeholders in the "Налаштування" node (values go into `infra/n8n/local.json`, see below), publish.
+
+## `REPLACE_WITH_*` placeholders
+
+The files in `workflows/` never contain the real values. `npm run n8n:export` replaces them with these placeholders from `infra/n8n/local.json`, and `npm run n8n:import` puts them back (see `local.example.json` for the shape of the file).
+
+| Placeholder | Workflow | What to put in |
+| --- | --- | --- |
+| `REPLACE_WITH_SPREADSHEET_URL` | `journal-to-sheet`, `daily-hours-report` | link to the journal spreadsheet (`https://docs.google.com/spreadsheets/d/<id>/edit`) |
+| `REPLACE_WITH_SHARED_SPREADSHEET_URL` | `journal-to-sheet` | link to the shared spreadsheet for technical tickets |
+| `REPLACE_WITH_REPORT_SPREADSHEET_URL` | `daily-hours-report` | link to the reporting spreadsheet |
+| `REPLACE_WITH_RESPONSIBLE` | `journal-to-sheet` | a surname from the "Відповідальний" (responsible) list of the shared spreadsheet |
+| `REPLACE_WITH_CHAT_ID` | `error-to-telegram`, `monitor-health`, `monitor-queue` | the id of your Telegram chat (see "Setup" of the error workflow) |
+| `REPLACE_WITH_START_DATE` | `crm-notes` | the date from which tickets go to the CRM, e.g. `2026-12-24T00:00:00+02:00` |
+| `REPLACE_WITH_ZAPYS_URL` | `n8n-zapys` | the address of the booking endpoint |
+| `REPLACE_WITH_ZAPYS_TOKEN` | `n8n-zapys` | the token that endpoint expects |
+
 ## Hours and calls -> reporting spreadsheet (`workflows/daily-hours-report.json`)
 
 On working days at 17:20 Kyiv time (cron `20 17 * * 1-5`) it fills the day rows in the month's sheet of the reporting spreadsheet (the sheet is named by month: "Грудень" (December), etc.).

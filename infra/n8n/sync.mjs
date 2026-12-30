@@ -43,7 +43,7 @@ const inside = (command) => docker('exec', '-T', 'n8n', 'sh', '-c', command);
 
 const readLocals = async () => {
   if (!existsSync(LOCAL)) {
-    console.warn('infra/n8n/local.json нема: заглушки лишаться як є (див. local.example.json).');
+    console.warn('infra/n8n/local.json is missing: placeholders stay as they are (see local.example.json).');
     return {};
   }
   return JSON.parse(await readFile(LOCAL, 'utf8'));
@@ -89,11 +89,11 @@ async function exportWorkflows() {
     findLeaks(workflow).map((leak) => ({ workflow: workflow.name, ...leak })),
   );
   if (leaks.length) {
-    console.error('Нічого не записано: у файлах лишилось те, чого не можна в git.');
+    console.error('Nothing was written: the files still contain something that must not be in git.');
     for (const leak of leaks) {
       console.error(`  «${leak.workflow}» ${leak.path}: ${leak.reason}`);
     }
-    console.error('Додайте значення в infra/n8n/local.json (див. local.example.json) і запустіть знову.');
+    console.error('Add the values to infra/n8n/local.json (see local.example.json) and run again.');
     process.exitCode = 1;
     return;
   }
@@ -119,14 +119,14 @@ async function exportWorkflows() {
   }
   const gone = existing.filter((file) => !used.has(file.name)).map((file) => file.name);
 
-  console.log(`Експортовано workflow: ${cleaned.length}`);
-  console.log(`  нові: ${report.created.join(', ') || '—'}`);
-  console.log(`  змінені: ${report.updated.join(', ') || '—'}`);
-  console.log(`  без змін: ${report.same.length}`);
+  console.log(`Workflows exported: ${cleaned.length}`);
+  console.log(`  new: ${report.created.join(', ') || '—'}`);
+  console.log(`  changed: ${report.updated.join(', ') || '—'}`);
+  console.log(`  unchanged: ${report.same.length}`);
   if (gone.length) {
-    console.log(`  є в git, але немає в n8n (не видалено): ${gone.join(', ')}`);
+    console.log(`  in git but not in n8n (not deleted): ${gone.join(', ')}`);
   }
-  console.log('Перегляньте `git diff`: у git потрапляє лише те, що ви закомітите.');
+  console.log('Review `git diff`: only what you commit gets into git.');
 }
 
 async function importWorkflows(dryRun) {
@@ -139,15 +139,15 @@ async function importWorkflows(dryRun) {
     return { name, workflow: result.workflow };
   });
   for (const placeholder of [...missing].sort()) {
-    console.warn(`Немає значення для ${placeholder}: вузол лишиться із заглушкою.`);
+    console.warn(`No value for ${placeholder}: the node keeps the placeholder.`);
   }
   for (const { name, workflow } of restored) {
     if (workflow.id === undefined) {
-      console.warn(`${name}: немає id, n8n створить новий workflow (дубль). Спершу зробіть npm run n8n:export.`);
+      console.warn(`${name}: no id, n8n will create a new workflow (a duplicate). Run npm run n8n:export first.`);
     }
   }
   if (dryRun) {
-    console.log(`Перевірено файлів: ${restored.length}. n8n не чіпано.`);
+    console.log(`Files checked: ${restored.length}. n8n was not touched.`);
     return;
   }
 
@@ -169,7 +169,7 @@ async function importWorkflows(dryRun) {
     // the folder holds the real links
     await rm(tmp, { recursive: true, force: true });
   }
-  console.log('Підключення (credentials) в n8n створюються вручну; перевірте їх у вузлах.');
+  console.log('Connections (credentials) in n8n are created by hand; check them in the nodes.');
 }
 
 const [command, ...flags] = process.argv.slice(2);
@@ -177,11 +177,11 @@ try {
   if (command === 'export') await exportWorkflows();
   else if (command === 'import') await importWorkflows(flags.includes('--dry-run'));
   else {
-    console.error('Використання: node infra/n8n/sync.mjs export | import [--dry-run]');
+    console.error('Usage: node infra/n8n/sync.mjs export | import [--dry-run]');
     process.exitCode = 2;
   }
 } catch (error) {
   // the text of an error of docker may quote a path, never a value of a workflow
-  console.error(`Помилка: ${error instanceof Error ? error.message.split('\n')[0] : 'невідома'}`);
+  console.error(`Error: ${error instanceof Error ? error.message.split('\n')[0] : 'unknown'}`);
   process.exitCode = 1;
 }
