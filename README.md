@@ -116,6 +116,12 @@ CI runs `n8n:check`, `lint`, `test` and `build` on every push. The tests never r
 - **SQLite and migrations only.** One database file, schema changed only through migrations, backups on shutdown, before migrations and daily.
 - **Reliability and safety.** The webhook only validates and stores, so a call is not lost when later steps fail. A step's result and its status change are written in one transaction. A state-transition log (`call_events`) makes every call traceable without storing phones or texts. The LLM provider and the transcription provider sit behind interfaces. Phones, transcripts and recording links are kept out of logs, errors, tests and git. Ports are bound to `127.0.0.1`, and only `/webhook/*` is exposed through the tunnel.
 
+## Scope and language
+
+- The system was built for a Ukrainian-speaking support service, so client-facing texts, LLM prompts, dictionaries and part of the test fixtures are in Ukrainian on purpose. Code, comments and documentation are in English.
+- This repository contains version v1.0.0: the call journal, the Uspacy gateway and the n8n workflows.
+- The client-facing Telegram bot is developed separately and is not included here.
+
 ## Status
 
 v1.0.0: the first release, used on real calls. Known limitations are listed in section 10 of [docs/architecture.md](docs/architecture.md). The `LICENSE` file in the repository root contains the licence.

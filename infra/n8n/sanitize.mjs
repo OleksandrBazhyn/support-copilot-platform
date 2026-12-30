@@ -132,10 +132,10 @@ const hasToken = (text) =>
   );
 
 const REASONS = [
-  [hasGoogleLink, 'посилання на Google-таблицю, якої немає в local.json'],
-  [hasPhone, 'схоже на телефон'],
-  [hasEmail, 'схоже на адресу пошти'],
-  [hasToken, 'схоже на токен чи ключ'],
+  [hasGoogleLink, 'a Google spreadsheet link that is not in local.json'],
+  [hasPhone, 'looks like a phone number'],
+  [hasEmail, 'looks like an email address'],
+  [hasToken, 'looks like a token or a key'],
 ];
 
 /**
@@ -153,7 +153,7 @@ export function findLeaks(workflow) {
     } else if (isObject(value)) {
       for (const [key, item] of Object.entries(value)) {
         if (key === 'instanceId') {
-          leaks.push({ path: `${path}.${key}`, reason: 'ідентифікатор інстансу n8n' });
+          leaks.push({ path: `${path}.${key}`, reason: 'n8n instance identifier' });
         } else {
           walk(item, path ? `${path}.${key}` : key);
         }
@@ -172,20 +172,20 @@ export function findLeaks(workflow) {
     ) {
       leaks.push({
         path: `nodes[${index}].parameters.chatId`,
-        reason: 'чат Telegram не заглушка: додайте його в local.json',
+        reason: 'Telegram chat is not a placeholder: add it to local.json',
       });
     }
     for (const [type, credential] of Object.entries(node.credentials ?? {})) {
       if (credential.id !== undefined) {
         leaks.push({
           path: `nodes[${index}].credentials.${type}.id`,
-          reason: 'ідентифікатор підключення',
+          reason: 'connection identifier',
         });
       }
     }
   });
   if (isObject(workflow.pinData) && Object.keys(workflow.pinData).length) {
-    leaks.push({ path: 'pinData', reason: 'закріплені дані виконань' });
+    leaks.push({ path: 'pinData', reason: 'pinned execution data' });
   }
   return leaks;
 }

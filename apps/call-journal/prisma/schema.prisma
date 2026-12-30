@@ -7,7 +7,7 @@ datasource db {
   provider = "sqlite"
 }
 
-// черга: pending → transcribing → transcribed → summarizing → done (D-19)
+// queue: pending → transcribing → transcribed → summarizing → done (D-19)
 enum ProcStatus {
   PENDING      @map("pending")
   TRANSCRIBING @map("transcribing")
@@ -24,10 +24,10 @@ enum CallDirection {
 }
 
 enum TicketStatus {
-  IN_PROGRESS   @map("in_progress")   // В роботі
-  TASK_ASSIGNED @map("task_assigned") // Поставлено задачу
-  DONE          @map("done")          // Завершено
-  UNPROCESSED   @map("unprocessed")   // Неопрацьовано
+  IN_PROGRESS   @map("in_progress")   // In progress (В роботі)
+  TASK_ASSIGNED @map("task_assigned") // Task assigned (Поставлено задачу)
+  DONE          @map("done")          // Completed (Завершено)
+  UNPROCESSED   @map("unprocessed")   // Unprocessed (Неопрацьовано)
 }
 
 model Call {
@@ -35,7 +35,7 @@ model Call {
   unitalkCallId String @unique @map("unitalk_call_id")
   rawPayload    Json   @map("raw_payload")
 
-  // null, якщо payload не вдалося розібрати
+  // null if the payload could not be parsed
   direction     CallDirection?
   phone         String?
   operator      String?
@@ -44,7 +44,7 @@ model Call {
   durationSec   Int?           @map("duration_sec")
   receivedAt    DateTime       @default(now()) @map("received_at")
 
-  // стан черги
+  // queue state
   procStatus          ProcStatus @default(PENDING) @map("proc_status")
   attempts            Int        @default(0)
   error               String?
@@ -52,13 +52,13 @@ model Call {
   nextAttemptAt       DateTime?  @map("next_attempt_at")
   processedAt         DateTime?  @map("processed_at")
 
-  // результат LLM; null = ще не визначено
-  // false = розмова без змісту: дзвінок і транскрипція лишаються, звернення не створюється (D-23)
+  // LLM result; null = not determined yet
+  // false = a conversation without substance: the call and transcript stay, no ticket is created (D-23)
   hasContent  Boolean? @map("has_content")
   isTechnical Boolean? @map("is_technical")
   callSummary String?  @map("call_summary")
 
-  // багато дзвінків → одне звернення; null = ще не прив'язаний
+  // many calls → one ticket; null = not linked yet
   ticketId Int?    @map("ticket_id")
   ticket   Ticket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
 
@@ -109,16 +109,16 @@ model Ticket {
   createdAt DateTime     @default(now()) @map("created_at")
   updatedAt DateTime     @default(now()) @map("updated_at")
 
-  // без default: звернення створюється разом із дзвінком зі змістом (D-23),
-  // тож обидва значення завжди відомі; для добору кандидатів (D-20)
+  // no default: a ticket is created together with a call that has substance (D-23),
+  // so both values are always known; used to pick candidates (D-20)
   lastCallAt  DateTime @map("last_call_at")
   isTechnical Boolean  @map("is_technical")
 
-  // null = з розмови не зрозуміло; видалення типу не видаляє звернення
+  // null = unclear from the conversation; deleting a type does not delete the ticket
   requestTypeId Int?         @map("request_type_id")
   requestType   RequestType? @relation(fields: [requestTypeId], references: [id], onDelete: SetNull)
 
-  // компанія клієнта зі списку Uspacy, яку обрала LLM (D-62); null = не визначено
+  // the client's company from the Uspacy list chosen by the LLM (D-62); null = not determined
   edrpou       String?
   companyTitle String? @map("company_title")
 
@@ -153,7 +153,7 @@ model TicketCrmNote {
   @@map("ticket_crm_notes")
 }
 
-// довідник продуктів; description іде в промпт LLM (D-10, D-27)
+// product dictionary; description goes into the LLM prompt (D-10, D-27)
 model Product {
   id          Int     @id @default(autoincrement())
   name        String  @unique
@@ -165,7 +165,7 @@ model Product {
   @@map("products")
 }
 
-// продукти звернення: повний набір, один продукт — один раз (D-21)
+// ticket products: the full set, each product once (D-21)
 model TicketProduct {
   ticketId  Int     @map("ticket_id")
   ticket    Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
@@ -176,7 +176,7 @@ model TicketProduct {
   @@map("ticket_products")
 }
 
-// довідник типів звернення (D-10)
+// ticket type dictionary (D-10)
 model RequestType {
   id   Int    @id @default(autoincrement())
   name String @unique

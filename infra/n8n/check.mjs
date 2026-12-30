@@ -19,15 +19,15 @@ for (const name of (await readdir(WORKFLOWS)).filter((n) => n.endsWith('.json'))
   try {
     workflow = JSON.parse(await readFile(join(WORKFLOWS, name), 'utf8'));
   } catch {
-    problems.push(`${name}: не JSON`);
+    problems.push(`${name}: not JSON`);
     continue;
   }
   if (!Array.isArray(workflow.nodes)) {
-    problems.push(`${name}: немає nodes`);
+    problems.push(`${name}: no nodes`);
     continue;
   }
   for (const leak of findLeaks(workflow)) {
-    problems.push(`${name} ${leak.path || '(корінь)'}: ${leak.reason}`);
+    problems.push(`${name} ${leak.path || '(root)'}: ${leak.reason}`);
   }
 }
 
@@ -37,15 +37,15 @@ try {
     cwd: ROOT,
     encoding: 'utf8',
   }).trim();
-  if (tracked) problems.push('infra/n8n/local.json у git: його там не повинно бути');
+  if (tracked) problems.push('infra/n8n/local.json is tracked in git: it must not be there');
 } catch {
   // not a checkout
 }
 
 if (problems.length) {
-  console.error('У workflow n8n є те, чого не можна в git:');
+  console.error('The n8n workflows contain something that must not be in git:');
   for (const problem of problems) console.error(`  ${problem}`);
-  console.error('Замініть значення заглушками REPLACE_WITH_… (npm run n8n:export робить це сам).');
+  console.error('Replace the values with REPLACE_WITH_… placeholders (npm run n8n:export does this itself).');
   process.exit(1);
 }
-console.log('Workflow n8n чисті.');
+console.log('The n8n workflows are clean.');
